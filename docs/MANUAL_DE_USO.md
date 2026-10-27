@@ -164,8 +164,19 @@ Inicie el contenedor de Laravel y su Redis asociado:
 # Validar sintaxis y variables resueltas
 docker compose config
 
-# Construir la imagen e iniciar los contenedores
+### Modo A: Producción Soberana en Stratum (Recomendado)
+En producción, Laravel se conecta automáticamente al Redis soberano de `stratum-org` y a la base de datos relacional (PostgreSQL/MySQL):
+
+```bash
 docker compose up -d --build
+```
+
+### Modo B: Staging / Pruebas Locales Autónomas (`--profile standalone`)
+Si desea probar Laravel en local sin tener activa la isla `stratum-org`:
+1. Descomente la directiva `ports:` en `docker-compose.yml` (`- "8000:80"`).
+2. Ejecute con el perfil `standalone` (levanta un Redis local exclusivo):
+```bash
+docker compose --profile standalone up -d --build
 ```
 
 ### Verificación de Estado
@@ -173,8 +184,8 @@ docker compose up -d --build
 docker compose ps
 ```
 Debe observar los contenedores:
-* `stratum-app-<org>-laravel` en estado `Up (healthy)`
-* `stratum-app-<org>-laravel-redis` en estado `Up (healthy)`
+* En Producción: `stratum-app-<org>-laravel` en estado `Up (healthy)`.
+* En Modo Standalone: `stratum-app-<org>-laravel` y `stratum-app-<org>-laravel-redis` en estado `Up (healthy)`.
 
 ---
 

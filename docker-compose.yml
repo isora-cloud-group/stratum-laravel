@@ -45,11 +45,11 @@ services:
       args:
         PHP_VERSION: ${PHP_VERSION:-8.4}
     container_name: stratum-app-${TENANT_ORG:-tenant}-laravel
-    init: true
-
-    depends_on:
-      redis:
-        condition: service_healthy
+    # --- Local Dev / Staging Port Exposure ---
+    # In Stratum production, ingress is mediated by stratum-org boundary.
+    # For standalone localhost testing without stratum-org, uncomment below:
+    # ports:
+    #   - "8000:80"
 
     environment:
       TZ: ${TZ:-America/Bogota}
@@ -195,7 +195,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 3
-      start_period: 3s
+    profiles:
+      - standalone
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"

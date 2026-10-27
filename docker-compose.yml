@@ -42,6 +42,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.4}
     container_name: stratum-app-${TENANT_ORG:-tenant}-laravel
     init: true
 
@@ -56,6 +58,7 @@ services:
       APP_KEY: ${APP_KEY:?APP_KEY is required in .env}
       APP_URL: ${APP_URL:-https://laravel.example.com}
       APP_DEBUG: ${APP_DEBUG:-false}
+      ENABLE_SECURITY_HARDENING: ${ENABLE_SECURITY_HARDENING:-false}
 
       # Database connection routes through the Stratum Boundary Proxy
       DB_CONNECTION: ${DB_CONNECTION:-pgsql}

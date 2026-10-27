@@ -1,5 +1,5 @@
 # Stratum-Laravel · Enterprise Workload Architecture
-*(PHP 8.4 / Laravel 11/12+)*
+*(PHP 8.4/8.5 · Laravel 11/12+ Latest)*
 
 > *"Isolation by design, not by discipline."*
 >
@@ -7,9 +7,9 @@
 
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
 [![Author](https://img.shields.io/badge/Author-Sandra%20Puerto%20%7C%20Isora-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://stratum.isora.com.co)
-[![PHP](https://img.shields.io/badge/PHP-8.4-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
-[![Laravel](https://img.shields.io/badge/Laravel-11%2F12-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
-[![Security](https://img.shields.io/badge/Security-Cap--Drop%20%7C%20No--New--Privileges-emerald?style=for-the-badge)](SECURITY.md)
+[![PHP](https://img.shields.io/badge/PHP-8.4%20%7C%208.5-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
+[![Laravel](https://img.shields.io/badge/Laravel-11%2F12%20Latest-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
+[![Security](https://img.shields.io/badge/Security-Pre--Execution%20Hardened-emerald?style=for-the-badge)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Product Suite:** Stratum Sovereign Multi-Tenant Architecture  

@@ -100,14 +100,17 @@ Complete las variables obligatorias:
 
 ```ini
 # Identificador del Inquilino (debe coincidir con la isla stratum-org)
-TENANT_ORG=isora
+TENANT_ORG=acme
 TZ=America/Bogota
 
 # Configuración de Laravel
-APP_NAME="Isora Enterprise Platform"
+APP_NAME="Laravel Sovereign Workload"
 APP_ENV=production
 APP_DEBUG=false
-APP_URL=https://app.isora.com.co
+APP_URL=https://app.acme.example.com
+
+# Endurecimiento opcional de seguridad (exec, shell_exec, etc.)
+ENABLE_SECURITY_HARDENING=false
 
 # Clave de Aplicación (se generará en el Paso 3)
 APP_KEY=
@@ -116,8 +119,8 @@ APP_KEY=
 DB_CONNECTION=pgsql
 DB_HOST=stratum-database-nginx
 DB_PORT=5432
-DB_DATABASE=isora_laravel
-DB_USERNAME=isora
+DB_DATABASE=acme_laravel
+DB_USERNAME=acme
 DB_PASSWORD=<CONTRASEÑA_GENERADA_EN_PASO_1>
 
 # Conexión a Redis Soberano (instancia local del inquilino)
@@ -196,7 +199,7 @@ Para permitir que el tráfico HTTP/S proveniente de Cloudflare Tunnel y el Gatew
 
 ### Opción A: Usando `stratum-cli` (Recomendado)
 ```bash
-stratum route add isora laravel stratum-app-isora-laravel:80 --domain app.isora.com.co
+stratum route add acme laravel stratum-app-acme-laravel:80 --domain app.acme.example.com
 ```
 
 ### Opción B: Edición Manual en la Isla Organizacional
@@ -205,12 +208,12 @@ Cree el archivo `/ruta/a/stratum-org/nginx/conf.d/laravel.conf`:
 ```nginx
 server {
     listen 80;
-    server_name app.isora.com.co;
+    server_name app.acme.example.com;
 
     client_max_body_size 64M;
 
     location / {
-        proxy_pass http://stratum-app-isora-laravel:80;
+        proxy_pass http://stratum-app-acme-laravel:80;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;

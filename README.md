@@ -2,13 +2,15 @@
 *(PHP 8.4 / Laravel 11/12+)*
 
 > *"Isolation by design, not by discipline."*
+>
+> 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
 
 [![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
 [![Author](https://img.shields.io/badge/Author-Sandra%20Puerto%20%7C%20Isora-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://stratum.isora.com.co)
 [![PHP](https://img.shields.io/badge/PHP-8.4-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
 [![Laravel](https://img.shields.io/badge/Laravel-11%2F12-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
 [![Security](https://img.shields.io/badge/Security-Cap--Drop%20%7C%20No--New--Privileges-emerald?style=for-the-badge)](SECURITY.md)
-[![License](https://img.shields.io/badge/License-FSL--1.1--Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
+[![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Product Suite:** Stratum Sovereign Multi-Tenant Architecture  
 **Repository:** `stratum-laravel` *(laravel-stratum)*  
@@ -135,9 +137,8 @@ In accordance with Stratum's **Upward-Only Dependency Model**, this Tier 3 Consu
 
 ## 6. Author & Ownership
 
-**Stratum-Laravel** was architected and packaged by **Sandra Gabriela Puerto Torres** and is the intellectual property of the author and all her associated brands (including **Isora Cloud Group**).
-
-* **Architecture & Packaging:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres / Isora Cloud Group
+* **Engineering & Synthesis:** AI-Augmented Engineering (Google Gemini, DeepSeek, Claude)
 * **Websites:** [https://stratum.isora.com.co](https://stratum.isora.com.co) · [https://sandrapuerto.com](https://sandrapuerto.com)
 * **General Inquiries:** [contact@isora.com.co](mailto:contact@isora.com.co)
 * **Security Operations:** [security@isora.com.co](mailto:security@isora.com.co)
@@ -147,7 +148,7 @@ In accordance with Stratum's **Upward-Only Dependency Model**, this Tier 3 Consu
 
 ## 7. License
 
-This project is licensed under the **Functional Source License, Version 1.1, Apache 2.0 Change License (FSL-1.1-Apache-2.0)**. See the [LICENSE](LICENSE) file for details.
+This project is licensed under the **Apache License, Version 2.0 (Apache-2.0)**. See the [LICENSE](LICENSE) file for details.
 
 ---
 

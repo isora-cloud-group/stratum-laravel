@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enterprise-hardened PHP 8.4 / Laravel 11/12 runtime configuration.
 - Split-horizon persistence integration via Stratum Layer 4 TCP Stream proxy.
 - Dedicated, sovereign Redis instance for session state, queue workers, and cache.
-- FSL-1.1-Apache-2.0 licensing.
+- Apache-2.0 licensing.
 
 ### Security
 - Unprivileged UID `1000` execution across PHP-FPM and Nginx.

@@ -7,7 +7,7 @@
 # Function .......... PHP 8.4 / Laravel Application with sovereign Redis cache
 # Pattern ........... Stratum Consumer Workload
 # Artifact .......... docker-compose.yml
-# Revision .......... 2.0.0
+# Revision .......... 2.1.0
 # Status ............ Production
 #
 # ----------------------------------------------------------------------------
@@ -119,7 +119,7 @@ services:
       com.stratum-core.component: "consumer-workload"
       com.stratum-core.workload: "laravel-app"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "2.1.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
@@ -202,7 +202,7 @@ services:
       com.stratum-core.component: "consumer-workload"
       com.stratum-core.workload: "laravel-redis"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "2.0.0"
+      com.stratum-core.revision: "2.1.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
 networks:

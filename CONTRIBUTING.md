@@ -5,7 +5,7 @@ Thank you for considering contributing to the Laravel Stratum boilerplate!
 ## Philosophy
 This project strictly adheres to the **Stratum Consumer Pattern**, meaning any architectural changes must follow these rules:
 1. **Zero Trust Integration:** No exposed ports (`ports: []`) in Docker Compose.
-2. **Centralized Persistence:** Databases and Cache must always point to the Stratum Gateway (`stratum_dmz`). Local persistence containers (like `mysql` or `redis` services) are not allowed in this boilerplate.
+2. **Persistence Boundary & Sovereign Cache:** Relational persistence (PostgreSQL) connects through the organization boundary proxy (`stratum-database-nginx`). A dedicated, sovereign in-memory cache (`redis`) is hosted locally inside `stratum_${TENANT_ORG}_internal` for isolated session state, cache, and queues (strictly conforming to Stratum ADR-0003).
 3. **Multi-Stage Builds:** The final runtime container must remain as thin as possible (PHP-FPM + Nginx only). Node.js and Composer must run only in ephemeral build stages.
 
 ## Submitting Pull Requests

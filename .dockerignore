@@ -1,0 +1,12 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+*.md
+docs/
+tests/
+.idea
+.vscode
+node_modules/
+vendor/

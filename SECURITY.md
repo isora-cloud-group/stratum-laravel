@@ -18,6 +18,16 @@ This deployment pattern strictly follows the active support lifecycle of Laravel
 
 ---
 
-## 2. Reporting a Vulnerability
+## 2. Security Hardening Measures
+
+- **Zero Host Ports:** No public ports are bound directly to physical host interfaces in production.
+- **Rootless Operation:** Unprivileged execution as `www-data` (UID 1000).
+- **Capability Dropping:** Container drops all capabilities (`cap_drop: [ALL]`).
+- **Read-Only / Tmpfs:** High-risk write directories are restricted; `/tmp` operates in-memory via `tmpfs`.
+- **Pre-execution Hardening Hook:** Optional `scripts/harden-security.sh` can disable dangerous PHP execution primitives (`exec`, `system`, `passthru`, etc.).
+
+---
+
+## 3. Reporting a Vulnerability
 
 If you discover any security-related issues in this deployment pattern, please email **security@isora.com.co** instead of using the issue tracker. All security vulnerabilities will be promptly acknowledged within 48 hours and remediated responsibly.

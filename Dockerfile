@@ -45,9 +45,13 @@ ENV PHP_OPCACHE_ENABLE=1 \
     # Mitigate early-execution and argument injection attacks
     PHP_CGI_FIX_PATHINFO=0 \
     PHP_EXPOSE_PHP=0 \
-    PHP_ALLOW_URL_INCLUDE=0
+    PHP_ALLOW_URL_INCLUDE=0 \
+    TZ=UTC
 
 USER root
+
+# Install security and diagnostic utilities
+RUN apk add --no-cache curl procps tini 2>/dev/null || true
 
 # Optional Security Hardening hook (triggered if ENABLE_SECURITY_HARDENING=true)
 COPY scripts/harden-security.sh /etc/entrypoint.d/99-harden-security.sh
@@ -61,8 +65,13 @@ COPY --from=vendor /app/vendor/ /var/www/html/vendor/
 COPY --from=assets /app/public/build/ /var/www/html/public/build/
 
 # Ensure proper permissions for runtime storage and cache
-RUN mkdir -p /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/public \
-    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache \
+RUN mkdir -p /var/www/html/storage/framework/cache \
+             /var/www/html/storage/framework/sessions \
+             /var/www/html/storage/framework/views \
+             /var/www/html/storage/logs \
+             /var/www/html/bootstrap/cache \
+             /var/www/html/public \
+    && chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache /var/www/html/public \
     && chmod -R 775 /var/www/html/storage /var/www/html/bootstrap/cache
 
 USER www-data

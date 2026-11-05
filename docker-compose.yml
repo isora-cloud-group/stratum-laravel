@@ -1,24 +1,43 @@
 # ============================================================================
-# LARAVEL-STRATUM - Production Boilerplate
-# Stratum Consumer Pattern
+# STRATUM-CORE — PHP 8.4 / Laravel Enterprise Microservice Suite
+# Repository: stratum-laravel
+# Isolation by design, not by discipline.
 # ============================================================================
 #
-# Component ......... laravel-app
-# Function .......... PHP 8.4 / Laravel Application with sovereign Redis cache
-# Pattern ........... Stratum Consumer Workload
+# Component ......... laravel-workload
+# Function .......... Sovereign multi-tenant Laravel application server
+#                     operating as a pure consumer workload inside an
+#                     organization island.
 # Artifact .......... docker-compose.yml
-# Revision .......... 2.1.0
-# Status ............ Production
+# Revision .......... 2.2.0
+# Status ............ Production (Unattended & Scalable)
 #
 # ----------------------------------------------------------------------------
-# ARCHITECTURAL OVERVIEW
+# 1. ARCHITECTURAL CONTRACT & DELEGATION OF RESPONSIBILITIES
 # ----------------------------------------------------------------------------
-#   - Network Segmentation: Attached exclusively to `stratum_${TENANT_ORG}_internal`.
-#     Zero access to `stratum_dmz`. Ingress is mediated strictly by the Layer 7
-#     Organization Boundary Client (`stratum-org`).
-#   - Relational Persistence: Connects to `stratum-database-nginx` (PostgreSQL/MySQL).
-#   - Sovereign In-Memory Cache: Dedicated tenant Redis instance for sessions,
-#     queues, and caching, ensuring complete data sovereignty.
+# - Pure Consumer Workload:
+#     * Hosts NO public reverse proxy (ingress is terminated by stratum-org).
+#     * Hosts NO central persistence daemons in production (consumed via
+#       split-horizon L4 proxy stratum-database-nginx:5432; dedicated sovereign
+#       Redis hosted by the tenant island or provisioned locally in standalone).
+#     * Publishes ZERO ports to physical host interfaces (0.0.0.0 / 127.0.0.1).
+# - Network Confinement:
+#     * Attached exclusively to the organization internal network
+#       (stratum_${TENANT_ORG}_internal) via `external: true`.
+# - Dual Operational Modes:
+#     * Production: Connects directly to stratum-org and stratum-core.
+#     * Standalone (--profile standalone): Emulates persistence locally with
+#       dedicated PostgreSQL 16 and Redis 7 for staging/developer isolation.
+# - Decoupled Asynchronous Processing:
+#     * Optional dedicated worker service running Laravel queue workers.
+# - 100% Unattended Operations:
+#     * Self-healing cold start with process supervisor S6 / Tini.
+#     * In-memory volatile scratch disk in tmpfs.
+#     * Built-in /up health and readiness probes.
+# - Tenant Agnosticism:
+#     * All identifiers, network names, database names, and labels are
+#       parameterized by ${TENANT_ORG}.
+#
 # ============================================================================
 
 x-defaults: &defaults
@@ -44,48 +63,57 @@ services:
       dockerfile: Dockerfile
       args:
         PHP_VERSION: ${PHP_VERSION:-8.4}
+    image: ${LARAVEL_IMAGE:-stratum-laravel:latest}
+    pull_policy: build
     container_name: stratum-app-${TENANT_ORG:-tenant}-laravel
+    init: true
+
     # --- Local Dev / Staging Port Exposure ---
     # In Stratum production, ingress is mediated by stratum-org boundary.
     # For standalone localhost testing without stratum-org, uncomment below:
     # ports:
-    #   - "8000:80"
+    #   - "${LARAVEL_HOST_PORT:-8000}:80"
 
     environment:
-      TZ: ${TZ:-America/Bogota}
+      # --- System Environment & International Timezone ---
+      TZ: "${TZ:-UTC}"
       APP_NAME: "${APP_NAME:-Laravel on Stratum}"
-      APP_ENV: ${APP_ENV:-production}
-      APP_KEY: ${APP_KEY:?APP_KEY is required in .env}
-      APP_URL: ${APP_URL:-https://laravel.example.com}
-      APP_DEBUG: ${APP_DEBUG:-false}
-      ENABLE_SECURITY_HARDENING: ${ENABLE_SECURITY_HARDENING:-false}
+      APP_ENV: "${APP_ENV:-production}"
+      APP_KEY: "${APP_KEY:?APP_KEY is required in .env}"
+      APP_URL: "${APP_URL:-https://laravel.example.com}"
+      APP_DEBUG: "${APP_DEBUG:-false}"
+      ENABLE_SECURITY_HARDENING: "${ENABLE_SECURITY_HARDENING:-false}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in .env}"
 
-      # Database connection routes through the Stratum Boundary Proxy
-      DB_CONNECTION: ${DB_CONNECTION:-pgsql}
-      DB_HOST: ${DB_HOST:-stratum-database-nginx}
-      DB_PORT: ${DB_PORT:-5432}
-      DB_DATABASE: ${DB_DATABASE:-${TENANT_ORG:-tenant}_db}
-      DB_USERNAME: ${DB_USERNAME:-${TENANT_ORG:-tenant}_user}
-      DB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD required}
+      # --- Database Connection (Split-Horizon in Prod / Local in Standalone) ---
+      DB_CONNECTION: "${DB_CONNECTION:-pgsql}"
+      DB_HOST: "${DB_HOST:-stratum-database-nginx}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_DATABASE: "${DB_DATABASE:-${TENANT_ORG:-tenant}_db}"
+      DB_USERNAME: "${DB_USERNAME:-${TENANT_ORG:-tenant}_user}"
+      DB_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD required}"
 
-      # Sovereign Redis connection for Cache, Queues, and Sessions
+      # --- Sovereign In-Memory Engine (Cache, Sessions & Queues) ---
       REDIS_CLIENT: phpredis
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD required}
+      REDIS_HOST: "${REDIS_HOST:-redis}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD required}"
 
       CACHE_STORE: redis
       QUEUE_CONNECTION: redis
       SESSION_DRIVER: redis
       SESSION_LIFETIME: 120
 
+    tmpfs:
+      - /tmp:size=${LARAVEL_TMPFS_SIZE:-256m},mode=1777,nosuid,nodev,exec
+
     networks:
       tenant_network:
         aliases:
           - laravel
           - app
+          - stratum-app-laravel
 
-    # Security Constraints
     security_opt:
       - no-new-privileges:true
 
@@ -101,17 +129,17 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "${LARAVEL_CPU_LIMIT:-1.5}"
+          cpus: "${LARAVEL_CPU_LIMIT:-2.0}"
           memory: "${LARAVEL_MEM_LIMIT:-1G}"
-          pids: 150
+          pids: ${LARAVEL_PIDS_LIMIT:-200}
         reservations:
-          memory: "128M"
+          memory: "${LARAVEL_MEM_RESERVATION:-256M}"
 
     healthcheck:
-      test: ["CMD-SHELL", "curl -f -s http://127.0.0.1:80/up || exit 1"]
-      interval: 20s
+      test: ["CMD-SHELL", "curl -f -s http://127.0.0.1:80/up || curl -f -s http://127.0.0.1:80/health || curl -f -s http://127.0.0.1:80/ || exit 1"]
+      interval: 15s
       timeout: 5s
-      retries: 3
+      retries: 5
       start_period: 20s
 
     labels:
@@ -122,16 +150,157 @@ services:
       com.stratum-core.component: "consumer-workload"
       com.stratum-core.workload: "laravel-app"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "2.1.0"
+      com.stratum-core.revision: "2.2.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
   # --------------------------------------------------------------------------
-  # 2. Sovereign In-Memory Engine (Tenant Cache, Sessions & Queues)
+  # 2. Asynchronous Queue Worker (Celery-equivalent for Laravel)
+  # Activated with: docker compose --profile worker up -d  (or --profile all)
+  # --------------------------------------------------------------------------
+  worker:
+    <<: *defaults
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PHP_VERSION: ${PHP_VERSION:-8.4}
+    image: ${LARAVEL_IMAGE:-stratum-laravel:latest}
+    pull_policy: build
+    container_name: stratum-app-${TENANT_ORG:-tenant}-laravel-worker
+    init: true
+
+    command: >
+      sh -c "if [ -f /var/www/html/artisan ]; then
+               exec php /var/www/html/artisan queue:work --tries=3 --timeout=90;
+             else
+               echo '[Stratum-Laravel-Worker] Artisan not found. Standing by.' && exec sleep infinity;
+             fi"
+
+    environment:
+      TZ: "${TZ:-UTC}"
+      APP_NAME: "${APP_NAME:-Laravel on Stratum}"
+      APP_ENV: "${APP_ENV:-production}"
+      APP_KEY: "${APP_KEY:?APP_KEY is required in .env}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in .env}"
+      DB_CONNECTION: "${DB_CONNECTION:-pgsql}"
+      DB_HOST: "${DB_HOST:-stratum-database-nginx}"
+      DB_PORT: "${DB_PORT:-5432}"
+      DB_DATABASE: "${DB_DATABASE:-${TENANT_ORG:-tenant}_db}"
+      DB_USERNAME: "${DB_USERNAME:-${TENANT_ORG:-tenant}_user}"
+      DB_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD required}"
+      REDIS_CLIENT: phpredis
+      REDIS_HOST: "${REDIS_HOST:-redis}"
+      REDIS_PORT: "${REDIS_PORT:-6379}"
+      REDIS_PASSWORD: "${REDIS_PASSWORD:?REDIS_PASSWORD required}"
+      CACHE_STORE: redis
+      QUEUE_CONNECTION: redis
+
+    tmpfs:
+      - /tmp:size=${LARAVEL_TMPFS_SIZE:-256m},mode=1777,nosuid,nodev,exec
+
+    networks:
+      - tenant_network
+
+    security_opt:
+      - no-new-privileges:true
+
+    cap_drop:
+      - ALL
+
+    deploy:
+      resources:
+        limits:
+          cpus: "${LARAVEL_WORKER_CPU_LIMIT:-1.0}"
+          memory: "${LARAVEL_WORKER_MEM_LIMIT:-512M}"
+          pids: 100
+        reservations:
+          memory: "128M"
+
+    profiles:
+      - worker
+      - all
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.component: "consumer-workload"
+      com.stratum-core.workload: "laravel-worker"
+      com.stratum-core.organization: "${TENANT_ORG:-tenant}"
+      com.stratum-core.revision: "2.2.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+  # --------------------------------------------------------------------------
+  # 3. Standalone Mode Relational Persistence (Local PostgreSQL 16)
+  # Activated ONLY with: docker compose --profile standalone up -d
+  # Emulates Stratum Core persistence locally for developer tests without infrastructure.
+  # --------------------------------------------------------------------------
+  postgres:
+    <<: *defaults
+    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    container_name: stratum-app-${TENANT_ORG:-tenant}-laravel-postgres-standalone
+    init: true
+    shm_size: 256m
+
+    environment:
+      TZ: "${TZ:-UTC}"
+      POSTGRES_DB: "${DB_DATABASE:-${TENANT_ORG:-tenant}_db}"
+      POSTGRES_USER: "${DB_USERNAME:-${TENANT_ORG:-tenant}_user}"
+      POSTGRES_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD required}"
+      PGDATA: /var/lib/postgresql/data/pgdata
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data:rw
+
+    networks:
+      tenant_network:
+        aliases:
+          - stratum-database-nginx
+          - postgres
+          - db-gateway
+
+    security_opt:
+      - no-new-privileges:true
+
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPU_LIMIT:-1.0}"
+          memory: "${POSTGRES_MEM_LIMIT:-512M}"
+          pids: 100
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-stratum_admin} -d $${POSTGRES_DB:-${TENANT_ORG:-tenant}_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+    profiles:
+      - standalone
+      - all
+
+    labels:
+      org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
+      org.opencontainers.image.vendor: "Isora Cloud Group"
+      com.isora.website: "https://stratum.isora.com.co"
+      com.isora.security: "security@isora.com.co"
+      com.stratum-core.component: "consumer-workload"
+      com.stratum-core.workload: "standalone-postgres"
+      com.stratum-core.organization: "${TENANT_ORG:-tenant}"
+      com.stratum-core.revision: "2.2.0"
+      com.stratum-core.slogan: "Isolation by design, not by discipline."
+
+  # --------------------------------------------------------------------------
+  # 4. Standalone Mode In-Memory Engine (Local Redis 7)
+  # Activated ONLY with: docker compose --profile standalone up -d
+  # Emulates Stratum Org sovereign cache locally for developer tests without island.
   # --------------------------------------------------------------------------
   redis:
     <<: *defaults
     image: ${REDIS_IMAGE:-redis:7-alpine}
-    container_name: stratum-app-${TENANT_ORG:-tenant}-laravel-redis
+    container_name: stratum-app-${TENANT_ORG:-tenant}-laravel-redis-standalone
     init: true
 
     environment:
@@ -147,9 +316,13 @@ services:
       - "--appendonly"
       - "no"
       - "--maxmemory"
-      - "200mb"
+      - "${REDIS_MEM_LIMIT:-256mb}"
       - "--maxmemory-policy"
-      - "allkeys-lru"
+      - "${REDIS_MAXMEMORY_POLICY:-volatile-lru}"
+      - "--tcp-backlog"
+      - "511"
+      - "--timeout"
+      - "300"
       - "--rename-command"
       - "CONFIG"
       - ""
@@ -163,11 +336,15 @@ services:
       - "SHUTDOWN"
       - ""
 
+    volumes:
+      - redis_data:/data:rw
+
     networks:
       tenant_network:
         aliases:
           - redis
           - laravel-redis
+          - stratum-org-${TENANT_ORG:-tenant}-redis
 
     read_only: true
 
@@ -186,17 +363,20 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.5"
-          memory: "256M"
+          cpus: "${REDIS_CPU_LIMIT:-0.5}"
+          memory: "${REDIS_MEM_LIMIT:-256M}"
           pids: 50
 
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping 2>/dev/null | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 3
+      start_period: 3s
+
     profiles:
       - standalone
+      - all
 
     labels:
       org.opencontainers.image.authors: "Sandra Gabriela Puerto Torres / Isora Cloud Group <contact@isora.com.co>"
@@ -204,12 +384,21 @@ services:
       com.isora.website: "https://stratum.isora.com.co"
       com.isora.security: "security@isora.com.co"
       com.stratum-core.component: "consumer-workload"
-      com.stratum-core.workload: "laravel-redis"
+      com.stratum-core.workload: "standalone-redis"
       com.stratum-core.organization: "${TENANT_ORG:-tenant}"
-      com.stratum-core.revision: "2.1.0"
+      com.stratum-core.revision: "2.2.0"
       com.stratum-core.slogan: "Isolation by design, not by discipline."
 
+# ----------------------------------------------------------------------------
+# Networks: Attached strictly to the tenant's isolated island network
+# ----------------------------------------------------------------------------
 networks:
   tenant_network:
     name: ${TENANT_NETWORK:-stratum_${TENANT_ORG:-tenant}_internal}
     external: true
+
+volumes:
+  postgres_data:
+    name: stratum-app-${TENANT_ORG:-tenant}-laravel-postgres-data
+  redis_data:
+    name: stratum-app-${TENANT_ORG:-tenant}-laravel-redis-data

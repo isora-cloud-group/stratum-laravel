@@ -1,133 +1,148 @@
-# Manual de Operación y Despliegue Paso a Paso — Stratum-Laravel
+# Step-by-Step Operations and Deployment Manual — Stratum-Laravel
 ### Stratum Sovereign Multi-Tenant Architecture — Isolation-by-Design Tooling Suite
 
-> **«Aislamiento por diseño, no por disciplina»**  
-> *(“Isolation by design, not by discipline”)*
+> **"Isolation by design, not by discipline."**
 >
-> *Stratum es una arquitectura de referencia y un conjunto de herramientas para operar múltiples organizaciones (inquilinos) sobre una misma infraestructura, con aislamiento de red por organización y un plano de control administrativo en línea de comandos. Está diseñada para reducir la dependencia de la disciplina operativa en el aislamiento entre inquilinos, y no constituye garantía de resultado.*
+> *Stratum is a reference architecture and tooling suite engineered to operate multiple tenant organizations over shared physical infrastructure with strict cryptographic and network isolation per organization, orchestrated through a command-line control plane. It is architected to minimize reliance on operational discipline to maintain tenant boundaries, and is provided on an "as-is" basis.*
 
-**Componente:** Carga de Trabajo de Aplicación Web (PHP 8.4 / Laravel 11/12+ — Tier 3)  
-**Versión:** 2.1.0  
-**Licencia:** Apache License, Version 2.0 (Apache-2.0)  
-**Titularidad:** Sandra Gabriela Puerto Torres / Isora Cloud Group  
-**Contacto y Soporte:** `contact@isora.com.co` | [https://sandrapuerto.com](https://sandrapuerto.com)
-
----
-
-## 📋 Tabla de Contenidos
-1. [Introducción y Rol en la Arquitectura](#1-introducción-y-rol-en-la-arquitectura)
-2. [Requisitos Previos Indispensables](#2-requisitos-previos-indispensables)
-3. [Paso 1: Aprovisionar Base de Datos con Stratum-CLI](#3-paso-1-aprovisionar-base-de-datos-con-stratum-cli)
-4. [Paso 2: Configuración del Archivo .env](#4-paso-2-configuración-del-archivo-env)
-5. [Paso 3: Generación de la Clave Criptográfica (APP_KEY)](#5-paso-3-generación-de-la-clave-criptográfica-app_key)
-6. [Paso 4: Construcción y Puesta en Marcha](#6-paso-4-construcción-y-puesta-en-marcha)
-7. [Paso 5: Ejecución de Migraciones de Base de Datos](#7-paso-5-ejecución-de-migraciones-de-base-de-datos)
-8. [Paso 6: Publicación de la Ruta en la Isla Organizacional](#8-paso-6-publicación-de-la-ruta-en-la-isla-organizacional)
-9. [Paso 7: Verificación Integral del Despliegue](#9-paso-7-verificación-integral-del-despliegue)
-10. [Operaciones, Colas y Mantenimiento](#10-operaciones-colas-y-mantenimiento)
-11. [Resolución de Problemas Frecuentes (Troubleshooting)](#11-resolución-de-problemas-frecuentes-troubleshooting)
+**Workload Component:** Web Application Workload (PHP 8.4 / Laravel 11/12+ — Tier 3)  
+**Revision:** 2.2.0  
+**License:** Apache License, Version 2.0 (Apache-2.0)  
+**Ownership:** Sandra Gabriela Puerto Torres / Isora Cloud Group  
+**Contact & Support:** `contact@isora.com.co` | [https://stratum.isora.com.co](https://stratum.isora.com.co)
 
 ---
 
-## 1. Introducción y Rol en la Arquitectura
+## 📋 Table of Contents
+1. [Introduction and Architectural Role](#1-introduction-and-architectural-role)
+2. [Prerequisites and System Requirements](#2-prerequisites-and-system-requirements)
+3. [Step 1: Provisioning the Relational Database](#3-step-1-provisioning-the-relational-database)
+4. [Step 2: Environment Configuration (.env)](#4-step-2-environment-configuration-env)
+5. [Step 3: Cryptographic Key Generation (APP_KEY)](#5-step-3-cryptographic-key-generation-app_key)
+6. [Step 4: Stack Startup and Dual Operational Modes](#6-step-4-stack-startup-and-dual-operational-modes)
+7. [Step 5: Database Migrations and Seeding](#7-step-5-database-migrations-and-seeding)
+8. [Step 6: Ingress Routing Registration](#8-step-6-ingress-routing-registration)
+9. [Step 7: Verification and Health Probing](#9-step-7-verification-and-health-probing)
+10. [Asynchronous Queue Workers and Operations](#10-asynchronous-queue-workers-and-operations)
+11. [Troubleshooting Guide](#11-troubleshooting-guide)
 
-`stratum-laravel` implementa el patrón de **Carga de Trabajo Consumidora (Tier 3)** optimizada para entornos multi-inquilino de alta seguridad:
+---
 
+## 1. Introduction and Architectural Role
+
+`stratum-laravel` implements the **Tier 3 Consumer Workload** pattern specifically hardened for sovereign multi-tenant enterprise environments:
+
+```mermaid
+flowchart TD
+    subgraph Host ["Stratum Host Infrastructure"]
+        subgraph DMZ ["Platform DMZ Network (stratum_dmz)"]
+            CoreDB["PostgreSQL 16 Engine<br/>(stratum-core)"]
+        end
+
+        subgraph OrgIsland ["Tenant Island: stratum_${TENANT_ORG}_internal"]
+            Router["Boundary Router & L4 Proxy<br/>(stratum-org)"]
+            
+            subgraph Workload ["Laravel Workload Cluster"]
+                App["Laravel Web App :80<br/>(PHP 8.4-FPM + Nginx)"]
+                Worker["Queue Worker<br/>(Artisan CLI)"]
+                Redis["Sovereign Redis 7 :6379<br/>(Cache, Sessions, Queues)"]
+            end
+        end
+    end
+
+    Router -->|"L7 HTTP Ingress"| App
+    App -->|"TCP :6379 In-Memory Cache"| Redis
+    Worker -->|"TCP :6379 Queue Jobs"| Redis
+    App -->|"TCP :5432 L4 Egress"| Router
+    Worker -->|"TCP :5432 L4 Egress"| Router
+    Router -->|"L4 Stream Proxy"| CoreDB
 ```
-                  [stratum-org Router (Nginx L7)]
-                                 │
-  ┌──────────────────────────────┴─────────────────────────────┐
-  │ Red Interna: stratum_<org>_internal                        │
-  │                                                            │
-  │  ┌──────────────────────────┐    ┌──────────────────────┐  │
-  │  │ stratum-app-<org>-laravel│    │ Redis Soberano       │  │
-  │  │ (PHP 8.4-FPM + Nginx)    │◄──►│ (Sesiones / Caché)   │  │
-  │  └─────────────┬────────────┘    └──────────────────────┘  │
-  │                │                                           │
-  │                ▼ Conecta a: stratum-database-nginx:5432    │
-  │  [Enrutado vía Split-Horizon hacia PostgreSQL en DMZ]      │
-  └────────────────────────────────────────────────────────────┘
-```
 
-### Características de Seguridad
-- **Sin acceso directo a la DMZ:** El contenedor solo se comunica dentro de la red privada del inquilino (`stratum_${TENANT_ORG}_internal`).
-- **Cero puertos de host expuestos:** Todo el tráfico entrante proviene exclusivamente del enrutador de frontera Nginx de la organización.
-- **Soberanía de Datos:** Utiliza una instancia de Redis dedicada para caché, sesiones y colas, evitando la cohabitación de memoria con otros inquilinos.
+### Security & Isolation Invariants
+- **Zero Host Exposure:** No ports are published to host network interfaces (`0.0.0.0` or `127.0.0.1`). All ingress is terminated by `stratum-org`.
+- **Topological Confinement:** Attached exclusively to the tenant private network (`stratum_${TENANT_ORG}_internal`), with zero direct routes to `stratum_dmz`.
+- **Sovereign In-Memory State:** Dedicated local Redis instance guarantees that sessions, cache, and queues never co-mingle across tenants.
+- **Rootless Execution:** Container executes with UID `1000` (`www-data`), all Linux capabilities dropped (`cap_drop: [ALL]`), and read-only scratch space where appropriate.
 
 ---
 
-## 2. Requisitos Previos Indispensables
+## 2. Prerequisites and System Requirements
 
-Antes de iniciar el despliegue de Laravel, asegúrese de contar con:
+Before deploying this workload, ensure the following components are operational:
 
-1. **Stratum-Core en Ejecución:** Los servicios de persistencia (PostgreSQL) y la red DMZ deben estar activos.
-2. **Isla Organizacional Activa:** La red `stratum_${TENANT_ORG}_internal` debe existir y su enrutador Nginx debe estar arriba.
+1. **Stratum-Core Platform:** Relational database services (PostgreSQL 16) and `stratum_dmz` must be active.
+2. **Tenant Island Gateway (`stratum-org`):** The network `stratum_${TENANT_ORG}_internal` must exist, and the boundary Nginx router must be running.
    ```bash
-   # Comprobar que la red del inquilino existe (ejemplo: org 'isora')
-   docker network ls --filter "name=stratum_isora_internal"
+   # Verify the tenant internal network exists (e.g., for org 'acme')
+   docker network ls --filter "name=stratum_acme_internal"
    ```
-3. **Stratum-CLI Instalado:** Para aprovisionar la base de datos de manera determinista y segura.
+3. **Stratum-CLI:** Installed on the host for deterministic database and route provisioning.
+
+### System Capacity Guidelines
+| Metric | Minimum Requirement | Production Recommendation |
+|---|---|---|
+| **CPU Architecture** | x86_64 / arm64 | Multi-core x86_64 or Apple Silicon / Graviton |
+| **RAM Quota** | 1 GB | 2 GB per active tenant |
+| **Docker Engine** | 24.0+ (Compose v2.20+) | Latest stable engine release |
+| **Storage Allocation** | 5 GB SSD | NVMe backed persistent volume storage |
 
 ---
 
-## 3. Paso 1: Aprovisionar Base de Datos con Stratum-CLI
+## 3. Step 1: Provisioning the Relational Database
 
-Ejecute en la terminal del host el comando de aprovisionamiento:
+Provision an isolated database instance using `stratum-cli`:
 
 ```bash
 stratum db create <TENANT_ORG> laravel --engine postgres
 ```
 
-**Ejemplo para el inquilino `isora`:**
+**Example for tenant `acme`:**
 ```bash
-stratum db create isora laravel --engine postgres
+stratum db create acme laravel --engine postgres
 ```
 
-El CLI generará la base de datos `isora_laravel`, el usuario `isora` con permisos mínimos y una contraseña de alta entropía. El comando imprimirá en pantalla las credenciales requeridas. **Guarde estos valores para el siguiente paso.**
+The CLI outputs the generated database name (e.g., `acme_laravel`), the tenant user, and a cryptographically secure password. **Save these credentials for the next step.**
 
 ---
 
-## 4. Paso 2: Configuración del Archivo .env
+## 4. Step 2: Environment Configuration (.env)
 
-Copie la plantilla de variables dentro del directorio del proyecto:
+Copy the environment template within the repository:
 
 ```bash
 cp .env.example .env
-nano .env
+chmod 600 .env
 ```
 
-Complete las variables obligatorias:
+Edit `.env` to configure your tenant parameters:
 
 ```ini
-# Identificador del Inquilino (debe coincidir con la isla stratum-org)
+# Tenant Identity (must match stratum-org island)
 TENANT_ORG=acme
-TZ=America/Bogota
+TZ=UTC
 
-# Configuración de Laravel
-APP_NAME="Laravel Sovereign Workload"
+# Application Settings
+APP_NAME="Laravel on Stratum"
 APP_ENV=production
 APP_DEBUG=false
 APP_URL=https://app.acme.example.com
 
-# Endurecimiento opcional de seguridad (exec, shell_exec, etc.)
-ENABLE_SECURITY_HARDENING=false
+# Cryptographic Master Key (generated in Step 3)
+APP_KEY=base64:yourGeneratedKeyHere...
 
-# Clave de Aplicación (se generará en el Paso 3)
-APP_KEY=
-
-# Conexión a Base de Datos (a través del proxy Split-Horizon)
+# Database Connection (via Split-Horizon L4 Egress Proxy)
 DB_CONNECTION=pgsql
 DB_HOST=stratum-database-nginx
 DB_PORT=5432
 DB_DATABASE=acme_laravel
-DB_USERNAME=acme
-DB_PASSWORD=<CONTRASEÑA_GENERADA_EN_PASO_1>
+DB_USERNAME=acme_user
+DB_PASSWORD=yourStrongDatabasePasswordHere
 
-# Conexión a Redis Soberano (instancia local del inquilino)
+# Sovereign In-Memory Engine (Tenant-Dedicated Redis)
 REDIS_CLIENT=phpredis
 REDIS_HOST=redis
 REDIS_PORT=6379
-REDIS_PASSWORD=<CONTRASEÑA_REDIS_LOCAL>
+REDIS_PASSWORD=yourStrongRedisPasswordHere
 
 CACHE_STORE=redis
 QUEUE_CONNECTION=redis
@@ -137,84 +152,76 @@ SESSION_LIFETIME=120
 
 ---
 
-## 5. Paso 3: Generación de la Clave Criptográfica (APP_KEY)
+## 5. Step 3: Cryptographic Key Generation (APP_KEY)
 
-Si no cuenta con una `APP_KEY` previamente generada, créela ejecutando un contenedor efímero:
+If you need to generate a new cryptographic key for `APP_KEY`, use PHP CLI in an ephemeral container:
 
 ```bash
-APP_KEY=$(docker run --rm -v "$(pwd):/app" -w /app php:8.4-cli-alpine php -r "echo 'base64:'.base64_encode(random_bytes(32));")
+APP_KEY=$(docker run --rm php:8.4-cli-alpine php -r "echo 'base64:'.base64_encode(random_bytes(32));")
 echo "Generated APP_KEY: $APP_KEY"
 
-# Insertar automáticamente en .env
+# Inject into .env
 sed -i "s|^APP_KEY=.*|APP_KEY=$APP_KEY|" .env
 ```
 
-Verifique que el archivo `.env` ahora contiene el valor:
+Verify that `.env` has the key populated:
 ```bash
 grep "^APP_KEY=" .env
 ```
 
 ---
 
-## 6. Paso 4: Construcción y Puesta en Marcha
+## 6. Step 4: Stack Startup and Dual Operational Modes
 
-Inicie el contenedor de Laravel y su Redis asociado:
-
-```bash
-# Validar sintaxis y variables resueltas
-docker compose config
-
-### Modo A: Producción Soberana en Stratum (Recomendado)
-En producción, Laravel se conecta automáticamente al Redis soberano de `stratum-org` y a la base de datos relacional (PostgreSQL/MySQL):
+### Mode A: Production Sovereign Mode (Recommended)
+In production, the application connects to the `stratum-org` boundary router and `stratum-core` PostgreSQL:
 
 ```bash
 docker compose up -d --build
 ```
 
-### Modo B: Staging / Pruebas Locales Autónomas (`--profile standalone`)
-Si desea probar Laravel en local sin tener activa la isla `stratum-org`:
-1. Descomente la directiva `ports:` en `docker-compose.yml` (`- "8000:80"`).
-2. Ejecute con el perfil `standalone` (levanta un Redis local exclusivo):
+### Mode B: Standalone / Local Staging Mode (`--profile standalone`)
+For local development or testing without the full Stratum infrastructure:
+1. Temporarily uncomment the local port binding in `docker-compose.yml` (`"${LARAVEL_HOST_PORT:-8000}:80"`).
+2. Boot with the `standalone` profile, which automatically provisions dedicated local PostgreSQL 16 and Redis 7 containers:
 ```bash
 docker compose --profile standalone up -d --build
 ```
 
-### Verificación de Estado
+### Service Health Inspection
 ```bash
 docker compose ps
 ```
-Debe observar los contenedores:
-* En Producción: `stratum-app-<org>-laravel` en estado `Up (healthy)`.
-* En Modo Standalone: `stratum-app-<org>-laravel` y `stratum-app-<org>-laravel-redis` en estado `Up (healthy)`.
+Both `app` and `redis` should report `Up (healthy)`.
 
 ---
 
-## 7. Paso 5: Ejecución de Migraciones de Base de Datos
+## 7. Step 5: Database Migrations and Seeding
 
-Una vez que el contenedor de Laravel y la base de datos estén listos, ejecute las migraciones en el entorno de producción:
+Once the database and container are healthy, run the migrations:
 
 ```bash
 docker compose exec app php artisan migrate --force
 ```
 
-*(Opcional)* Si su aplicación cuenta con semillas de datos iniciales:
+*(Optional)* Run database seeders if provided by your application:
 ```bash
 docker compose exec app php artisan db:seed --force
 ```
 
 ---
 
-## 8. Paso 6: Publicación de la Ruta en la Isla Organizacional
+## 8. Step 6: Ingress Routing Registration
 
-Para permitir que el tráfico HTTP/S proveniente de Cloudflare Tunnel y el Gateway llegue a su contenedor de Laravel, registre la ruta en la isla `stratum-org`:
+To expose the Laravel application securely through Cloudflare Tunnel or the host gateway, register the route in `stratum-org`:
 
-### Opción A: Usando `stratum-cli` (Recomendado)
+### Option A: Via `stratum-cli` (Recommended)
 ```bash
 stratum route add acme laravel stratum-app-acme-laravel:80 --domain app.acme.example.com
 ```
 
-### Opción B: Edición Manual en la Isla Organizacional
-Cree el archivo `/ruta/a/stratum-org/nginx/conf.d/laravel.conf`:
+### Option B: Manual Virtual Host Configuration
+Add `/path/to/stratum-org/nginx/conf.d/laravel.conf`:
 
 ```nginx
 server {
@@ -235,41 +242,40 @@ server {
 }
 ```
 
-Recargue el Nginx de la isla:
+Reload the boundary router:
 ```bash
-docker exec stratum-org-isora-nginx nginx -s reload
+docker exec stratum-org-acme-nginx nginx -s reload
 ```
 
 ---
 
-## 9. Paso 7: Verificación Integral del Despliegue
+## 9. Step 7: Verification and Health Probing
 
-Ejecute la siguiente secuencia de pruebas para certificar la salud de la aplicación:
+Execute validation commands to confirm stack integrity:
 
-### Prueba de Conectividad con Redis
+### Test Redis Connectivity
 ```bash
 docker compose exec app php artisan tinker --execute="Redis::ping();"
-# Salida esperada: "+PONG" o "PONG"
+# Expected response: "+PONG" or "PONG"
 ```
 
-### Prueba de Conexión a Base de Datos
+### Test Database Connectivity
 ```bash
 docker compose exec app php artisan db:show
-# Debe listar la conexión pgsql conectada a stratum-database-nginx
 ```
 
-### Prueba de Salud HTTP Interna
+### Test HTTP Health Probe
 ```bash
-docker compose exec app curl -I http://127.0.0.1/
-# Debe retornar un código HTTP 200 OK o 302 Found
+docker compose exec app curl -f -s http://127.0.0.1:80/up
+# Expected response: {"status":"UP","tenant":"acme",...}
 ```
 
 ---
 
-## 10. Operaciones, Colas y Mantenimiento
+## 10. Asynchronous Queue Workers and Operations
 
-### Optimización de Caché en Producción
-Tras cualquier despliegue o actualización de código, refresque las cachés de Laravel:
+### Production Performance Optimization
+After code updates, clear and re-warm Laravel caches:
 ```bash
 docker compose exec app php artisan optimize:clear
 docker compose exec app php artisan config:cache
@@ -277,33 +283,24 @@ docker compose exec app php artisan route:cache
 docker compose exec app php artisan view:cache
 ```
 
-### Ejecución de Colas en Segundo Plano (Queue Worker)
-Si su aplicación procesa tareas asíncronas, puede iniciar el worker como servicio secundario o ejecutarlo dentro del contenedor:
+### Starting the Dedicated Queue Worker
+To run background asynchronous tasks with Redis:
 ```bash
-docker compose exec -d app php artisan queue:work --sleep=3 --tries=3 --max-time=3600
+docker compose --profile worker up -d
+```
+Or start all services combined:
+```bash
+docker compose --profile all up -d
 ```
 
 ---
 
-## 11. Resolución de Problemas Frecuentes (Troubleshooting)
+## 11. Troubleshooting Guide
 
-### Error: `SQLSTATE[08006] [7] could not connect to server: Connection refused`
-* **Causa:** El contenedor no puede resolver o comunicarse con `stratum-database-nginx`.
-* **Solución:**
-  1. Compruebe que el contenedor de Laravel esté conectado a la red `stratum_${TENANT_ORG}_internal`:
-     ```bash
-     docker network inspect stratum_isora_internal
-     ```
-  2. Verifique que el enrutador de la isla (`stratum-org-isora-nginx`) esté activo y con el módulo `stream` habilitado.
-
-### Error: `No application encryption key has been specified`
-* **Causa:** La variable `APP_KEY` está vacía en `.env` o no fue inyectada.
-* **Solución:** Genere una clave con el procedimiento del Paso 3 y reinicie el contenedor con `docker compose up -d`.
-
-### Error: `Permission denied` en carpetas `storage/` o `bootstrap/cache/`
-* **Causa:** Los permisos del sistema de archivos no pertenecen al usuario del servidor web (`www-data`).
-* **Solución:**
-  ```bash
-  docker compose exec app chown -R www-data:www-data /app/storage /app/bootstrap/cache
-  docker compose exec app chmod -R 775 /app/storage /app/bootstrap/cache
-  ```
+| Symptom | Probable Cause | Corrective Procedure |
+|---|---|---|
+| `Connection refused: stratum-database-nginx:5432` | Tenant network disconnection or missing L4 stream proxy | Verify network attachment with `docker network inspect stratum_${TENANT_ORG}_internal` and ensure `stratum-org` Nginx has stream proxy enabled. |
+| `No application encryption key has been specified` | `APP_KEY` missing in `.env` | Generate a 32-byte key via Step 3 and restart the container (`docker compose up -d`). |
+| `Permission denied in storage/ or bootstrap/cache/` | Incorrect filesystem ownership | Run `docker compose exec app chown -R www-data:www-data /var/www/html/storage /var/www/html/bootstrap/cache` and `chmod -R 775 /var/www/html/storage`. |
+| Container healthcheck fails with exit code 22 | Entrypoint or web server failure | Inspect logs with `docker compose logs app` and verify `public/index.php` is accessible. |
+| `Redis server went away` | Wrong password or exhausted Redis memory | Check `REDIS_PASSWORD` in `.env` and verify memory limits in `docker-compose.yml`. |

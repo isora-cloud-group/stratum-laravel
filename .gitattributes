@@ -1,0 +1,11 @@
+# Stratum Git Line Ending & Attributes Configuration
+* text=auto eol=lf
+*.sh text eol=lf
+*.bash text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.php text eol=lf
+Dockerfile text eol=lf
+.env.example text eol=lf

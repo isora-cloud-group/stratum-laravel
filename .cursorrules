@@ -3,10 +3,13 @@
 # 1. Architectural Guardrails
 - Workload connects ONLY to `stratum_${TENANT_ORG}_internal`.
 - Never attach this container directly to `stratum_dmz`.
-- Database host must point to `stratum-database-nginx`.
-- Redis must point to sovereign local instance `redis`.
+- Database host must point to `stratum-database-nginx` (in prod) or `postgres` (in standalone).
+- Redis must point to sovereign instance `redis`.
 - Always require APP_KEY, DB_PASSWORD, REDIS_PASSWORD in `.env`.
+- Ensure all comments, documentation, and error messages are 100% in English.
+- Adhere strictly to the Zero Host Ports policy (no published ports in production).
 
 # 2. Metadata & Licensing
 - License: Apache License, Version 2.0 (Apache-2.0).
 - Author: Sandra Gabriela Puerto Torres / Isora Cloud Group.
+- Revision: 2.2.0.

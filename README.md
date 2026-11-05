@@ -1,137 +1,164 @@
 # Stratum-Laravel · Enterprise Workload Architecture
-*(PHP 8.4/8.5 · Laravel 11/12+ Latest)*
+*(PHP 8.4 · Laravel 11/12+ Latest)*
 
-> *"Isolation by design, not by discipline."*
+> **"Isolation by design, not by discipline."**
 >
-> 📖 **[Manual de Operación y Despliegue Paso a Paso](docs/MANUAL_DE_USO.md)**
+> 📖 **[Step-by-Step Operations and Deployment Manual](docs/MANUAL_DE_USO.md)**
 
-[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.0-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/sandra-puerto/stratum-core)
+[![Platform](https://img.shields.io/badge/Platform-Stratum%20Core%20v2.2-4f46e5?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/isora-cloud-group/stratum-core)
 [![Author](https://img.shields.io/badge/Author-Sandra%20Puerto%20%7C%20Isora-f59e0b?style=for-the-badge&logo=linkedin&logoColor=white)](https://stratum.isora.com.co)
-[![PHP](https://img.shields.io/badge/PHP-8.4%20%7C%208.5-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
+[![PHP](https://img.shields.io/badge/PHP-8.4-777BB4?style=for-the-badge&logo=php&logoColor=white)](https://www.php.net/)
 [![Laravel](https://img.shields.io/badge/Laravel-11%2F12%20Latest-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
 [![Security](https://img.shields.io/badge/Security-Pre--Execution%20Hardened-emerald?style=for-the-badge)](SECURITY.md)
 [![License](https://img.shields.io/badge/License-Apache--2.0-blue.svg?style=for-the-badge)](LICENSE)
 
 **Product Suite:** Stratum Sovereign Multi-Tenant Architecture  
-**Repository:** `stratum-laravel` *(laravel-stratum)*  
+**Repository:** `stratum-laravel`  
 **Component:** `consumer-workload`  
-**Pattern:** Stratum Sovereign Consumer  
-**Revision:** 2.1.0  
-**Status:** Production  
+**Pattern:** Stratum Sovereign Consumer (Tier 3)  
+**Revision:** 2.2.0  
+**Status:** Production (Unattended & Scalable)  
 
 ---
 
 ## 1. Overview
 
-`laravel-stratum` provides an enterprise-ready, hardened deployment setup for **PHP 8.4 / Laravel 11/12+** applications designed to execute as a **pure Tier 3 consumer workload** within the **Stratum-Core Organization Island Architecture**.
+`stratum-laravel` provides an enterprise-ready, hardened deployment setup for **PHP 8.4 / Laravel 11/12+** applications designed to execute as a **pure Tier 3 consumer workload** within the **Stratum-Core Organization Island Architecture**.
 
-It strictly enforces topological isolation:
-- **Zero Host Exposure:** 0 ports published on physical host interfaces (`0.0.0.0` or `127.0.0.1`).
-- **Isolated Workload Network:** Operates exclusively inside `stratum_${TENANT_ORG}_internal` (`internal: true`). It has **zero direct network route to `stratum_dmz`**.
-- **Dual-Gatekeeper Integration:** Inbound HTTP/WebSocket traffic is routed through the **Organization Boundary Router** (`stratum-org`), while relational persistence (PostgreSQL) is accessed via a **Split-Horizon Layer 4 egress forwarder**.
-- **Sovereign In-Memory Engine:** Executes a dedicated, in-network Redis instance for cache, session state, and queue processing with active LRU memory eviction.
+It strictly enforces architectural and security invariants:
+- **Zero Host Exposure:** Zero ports published on physical host interfaces (`0.0.0.0` or `127.0.0.1`).
+- **Network Confinement:** Operates exclusively inside the tenant organization's bridge network (`stratum_${TENANT_ORG}_internal`) with **zero direct route to `stratum_dmz`**.
+- **Dual Operational Modes:** Production connects to the platform persistence tier via `stratum-org`; Standalone mode (`--profile standalone`) provisions dedicated local PostgreSQL 16 and Redis 7 containers for developer isolation.
+- **Decoupled Asynchronous Processing:** Optional dedicated background queue worker service (`worker`) managed via `--profile worker` or `--profile all`.
+- **Sovereign In-Memory Engine:** Executes a dedicated, in-network Redis 7 instance for caching, session persistence, and queue management with active memory eviction.
 
 ---
 
-## 2. Architecture & Confinement
+## 2. Architecture & Topologies
 
-Within the Stratum topology, this workload executes strictly inside the tenant organization's private bridge network (`stratum_${TENANT_ORG}_internal`). It does not publish ports to the Docker host; all ingress arrives through the Organization Boundary Router, and all database transactions route to PostgreSQL via the boundary egress proxy.
+### 2.1 Production Sovereign Topology
+
+In production, the workload attaches strictly to `stratum_${TENANT_ORG}_internal`. Inbound traffic arrives through `stratum-org` and egress queries route to `stratum-core` PostgreSQL via the split-horizon Layer 4 proxy:
 
 ```mermaid
-graph TB
-    subgraph OrgNet ["Tenant Private Network: stratum_${TENANT_ORG}_internal"]
+flowchart TD
+    subgraph DMZ ["Platform DMZ Network (stratum_dmz)"]
+        CoreDB["PostgreSQL 16 Relational Engine<br/>(stratum-core)"]
+    end
+
+    subgraph OrgIsland ["Tenant Private Network: stratum_${TENANT_ORG}_internal"]
         Router["Organization Boundary Router<br/>(stratum-org)"]
         
-        subgraph Workload ["Laravel Workload Stack"]
-            App["Laravel App :80<br/>stratum-app-${TENANT_ORG}-laravel"]
-            Redis["Sovereign Redis :6379<br/>stratum-app-${TENANT_ORG}-laravel-redis"]
+        subgraph Workload ["Laravel Workload Cluster"]
+            App["Laravel Web App :80<br/>(PHP 8.4-FPM + Nginx)"]
+            Worker["Queue Worker<br/>(Artisan CLI)"]
+            Redis["Sovereign Redis 7 :6379<br/>(Cache, Sessions, Queues)"]
             Storage[("Persistent Storage<br/>stratum-${TENANT_ORG}-laravel-storage")]
         end
-        
-        Router -->|L7 HTTP and WebSocket Ingress| App
-        App -->|TCP :6379 Cache and Queues| Redis
-        App --- Storage
-        App -->|TCP :5432 Split-Horizon Egress| Router
     end
+
+    Router -->|"L7 HTTP / WebSocket Ingress"| App
+    App -->|"TCP :6379 State & Cache"| Redis
+    Worker -->|"TCP :6379 Job Queue"| Redis
+    App -->|"TCP :5432 L4 Egress"| Router
+    Worker -->|"TCP :5432 L4 Egress"| Router
+    Router -->|"L4 TCP Stream Forwarder"| CoreDB
+    App --- Storage
+```
+
+### 2.2 Standalone Developer Topology
+
+When launched with `--profile standalone`, the stack spins up local PostgreSQL 16 and Redis 7 containers with persistent volumes:
+
+```mermaid
+flowchart LR
+    subgraph Host ["Developer Localhost"]
+        subgraph StandaloneStack ["Standalone Stack (--profile standalone)"]
+            App["Laravel App :80<br/>(PHP 8.4-FPM)"]
+            LocalPG["Local PostgreSQL 16 :5432<br/>(postgres_data)"]
+            LocalRedis["Local Redis 7 :6379<br/>(redis_data)"]
+        end
+    end
+
+    App -->|"DB_HOST: postgres"| LocalPG
+    App -->|"REDIS_HOST: redis"| LocalRedis
+```
+
+### 2.3 End-to-End Request Sequence
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client as External Client
+    participant Router as Boundary Router (stratum-org)
+    participant Nginx as Web Server (Nginx)
+    participant FPM as PHP-FPM 8.4 (Laravel)
+    participant Redis as Sovereign Redis 7
+    participant DB as PostgreSQL 16 (stratum-core)
+
+    Client->>Router: HTTPS Request (app.example.com)
+    Router->>Nginx: Forward HTTP to internal IP :80
+    Nginx->>FPM: FastCGI pass (unix socket / TCP)
+    FPM->>Redis: Session & Cache lookup (:6379)
+    Redis-->>FPM: Session valid, cache hit/miss
+    FPM->>Router: SQL query via L4 proxy (:5432)
+    Router->>DB: Stream to Central DB (:5432)
+    DB-->>Router: Result set
+    Router-->>FPM: Forward query results
+    FPM-->>Nginx: Rendered HTTP response
+    Nginx-->>Router: HTTP 200 OK
+    Router-->>Client: HTTPS 200 OK (TLS Terminated)
 ```
 
 ---
 
-## 3. Prerequisites
+## 3. Configuration Reference (.env)
 
-Before deploying this workload, the following platform dependencies and system requirements must be satisfied:
+The application is parameterized through `.env`. A complete template is provided in `.env.example`:
 
-### 3.1 Strict Upward-Only Dependencies (Tier 3 Workload Model)
-
-In accordance with Stratum's **Upward-Only Dependency Model**, this Tier 3 Consumer Workload depends strictly UPWARD on the lower architectural tiers:
-
-1. **[Stratum-Core](https://github.com/sandra-puerto/stratum-core)**  
-   The foundational infrastructure layer. Must be running with its centralized persistence tier (PostgreSQL 16 on port 5432) and the shared platform DMZ (`stratum_dmz`).
-   
-2. **[Stratum-Org](https://github.com/sandra-puerto/stratum-org)**  
-   The Organization Island gateway for the tenant. Must be deployed to provision the private tenant bridge network (`stratum_${TENANT_ORG}_internal`), route inbound HTTP traffic, and proxy outbound Layer 4 database connections to `stratum-core`.
-
-3. **[Stratum-CLI](https://github.com/sandra-puerto/stratum-cli)**  
-   The administrative orchestration tool used to:
-   - Provision the isolated tenant PostgreSQL database: `stratum db create <tenant_slug> <service_slug> --engine postgres`
-   - Generate high-entropy cryptographic secrets: `stratum secret generate -l 32`
-   - Register the ingress route in the organization boundary router: `stratum route add <tenant_slug> laravel --domain app.<tenant_domain>.com --target laravel:80`
-
-### 3.2 System Requirements
-
-| Requirement | Minimum | Recommended | Notes |
-|---|---|---|---|
-| **Operating System** | Linux (x86_64 or arm64) | Ubuntu 22.04 LTS / Debian 12 | Kernel with overlay2 support |
-| **Docker Engine** | 24.0+ | Latest stable | Must support Compose V2 specification |
-| **Docker Compose** | v2.20+ | Latest stable | Compose plugin (`docker compose`) |
-| **Host Memory (RAM)** | 1 GB | 2 GB | PHP-FPM worker pool and Redis in-memory cache |
-| **Host Disk Space** | 5 GB free | 10 GB free | Application code, uploaded assets, and container images |
+| Variable | Description | Default / Example | Required |
+|---|---|---|:---:|
+| `TENANT_ORG` | Unique tenant slug identifying the island | `tenant` | **Yes** |
+| `TZ` | International timezone identifier | `UTC` | **Yes** |
+| `APP_NAME` | Display name of the application | `Laravel on Stratum` | No |
+| `APP_ENV` | Environment mode (`production`, `staging`, `local`) | `production` | **Yes** |
+| `APP_KEY` | Cryptographic master key (base64 32-byte) | `base64:...` | **Yes** |
+| `APP_URL` | Canonical public URL for the tenant workload | `https://laravel.example.com` | **Yes** |
+| `DB_CONNECTION` | Relational database driver | `pgsql` | **Yes** |
+| `DB_HOST` | Database hostname (`stratum-database-nginx` or `postgres`) | `stratum-database-nginx` | **Yes** |
+| `DB_PORT` | Database port | `5432` | **Yes** |
+| `DB_DATABASE` | Relational database name | `tenant_db` | **Yes** |
+| `DB_USERNAME` | Database user credentials | `tenant_user` | **Yes** |
+| `DB_PASSWORD` | Cryptographically secure database password | — | **Yes** |
+| `REDIS_HOST` | Sovereign Redis hostname | `redis` | **Yes** |
+| `REDIS_PORT` | Sovereign Redis port | `6379` | **Yes** |
+| `REDIS_PASSWORD` | Sovereign Redis authentication secret | — | **Yes** |
+| `LARAVEL_CPU_LIMIT` | Maximum CPU cores allocated to application | `2.0` | No |
+| `LARAVEL_MEM_LIMIT` | Maximum RAM allocated to application container | `1G` | No |
+| `LARAVEL_MEM_RESERVATION` | Guaranteed minimum RAM allocated | `256M` | No |
 
 ---
 
-## 4. Configuration & Deployment
+## 4. Upward-Only Dependencies (Tier 3 Model)
 
-### 4.1 Environment Setup
+In accordance with Stratum's **Upward-Only Dependency Model**, this Tier 3 Consumer Workload depends strictly UPWARD on the foundational architectural tiers:
 
-1. Copy the configuration template:
-   ```bash
-   cp .env.example .env
-   ```
-
-2. Provision the isolated tenant database via `stratum-cli`:
-   ```bash
-   stratum db create <tenant_slug> <service_slug> --engine postgres
-   ```
-
-3. Generate secure cryptographic secrets for `APP_KEY` and `REDIS_PASSWORD`:
-   ```bash
-   stratum secret generate -l 32 # Copy to REDIS_PASSWORD
-   ```
-
-4. Populate `.env` and restrict file permissions:
-   ```bash
-   chmod 600 .env
-   ```
-
-5. Register the ingress virtual host in the organization boundary router:
-   ```bash
-   stratum route add <tenant_slug> laravel --domain app.<tenant_domain>.com --target laravel:80
-   ```
-
-6. Start services:
-   ```bash
-   docker compose up -d
-   ```
+1. **[Stratum-Core](https://github.com/isora-cloud-group/stratum-core)**  
+   Provides the centralized persistence layer (PostgreSQL 16) and the platform DMZ network (`stratum_dmz`).
+2. **[Stratum-Org](https://github.com/isora-cloud-group/stratum-org)**  
+   Provides the tenant island boundary router, manages the internal network (`stratum_${TENANT_ORG}_internal`), and operates the split-horizon Layer 4 egress forwarder.
+3. **[Stratum-CLI](https://github.com/isora-cloud-group/stratum-cli)**  
+   Platform orchestrator used to provision tenant databases and register ingress virtual hosts.
 
 ---
 
-## 5. Security Controls
+## 5. Security Controls & Container Hardening
 
-- **Rootless Runtime:** PHP-FPM and Nginx processes execute as unprivileged UID `1000` (`www-data`).
-- **Process Isolation:** Drops `ALL` Linux capabilities; adds only minimal necessities (`CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID`, `NET_BIND_SERVICE`).
-- **Privilege Escalation Prevention:** Enforces `no-new-privileges: true`.
-- **OOM Killer Defense:** Redis container enforces `--maxmemory 200mb` and `--maxmemory-policy allkeys-lru` to mitigate silent kernel termination under memory pressure.
-- **Resource Limits:** Governed by `pids_limit: 150`, `mem_limit: 1G`, and CPU ceilings.
+- **Rootless Execution:** PHP-FPM and Nginx run under unprivileged UID `1000` (`www-data`).
+- **Capability Stripping:** Drops `ALL` Linux capabilities; adds only strict minimums (`CHOWN`, `DAC_OVERRIDE`, `SETGID`, `SETUID`, `NET_BIND_SERVICE`).
+- **Privilege Escalation Prevention:** Enforces `security_opt: [no-new-privileges:true]`.
+- **In-Memory Scratch Space:** Dedicated volatile `/tmp` mounted on `tmpfs` with size bounds.
+- **OOM Protection:** Sovereign Redis enforces `--maxmemory 256mb` and `--maxmemory-policy volatile-lru`.
 
 ---
 
@@ -156,10 +183,7 @@ This project is licensed under the **Apache License, Version 2.0 (Apache-2.0)**.
 
 > **IMPORTANT LEGAL NOTICE / AVISO LEGAL:**  
 > **No Guarantee of Outcome (Obligación de medio, no de resultado):**  
-> `laravel-stratum` provides reference deployment manifests, container definitions, and architecture patterns for PHP/Laravel applications. It is provided on an **"AS IS"** and **"AS AVAILABLE"** basis, without warranties of any kind, whether express, implied, statutory, or otherwise, including but not limited to the implied warranties of merchantability, fitness for a particular purpose, title, security, or non-infringement.
->
-> Architectural isolation and container security settings reduce exposure but do **NOT** guarantee immunity against application-level vulnerabilities (e.g. SQL injection, SSRF, XSS, insecure package dependencies, or broken business logic in custom Laravel application code). Operators remain exclusively responsible for validating application code security, conducting database backups, managing secrets, and securing the hosting platform.
+> `stratum-laravel` provides reference deployment manifests, container definitions, and architecture patterns for PHP/Laravel applications. It is provided on an **"AS IS"** and **"AS AVAILABLE"** basis, without warranties of any kind, whether express, implied, statutory, or otherwise. Architectural isolation reduces exposure but does not eliminate application-level vulnerabilities in custom code. Operators remain exclusively responsible for validating application code security, conducting backups, and managing credentials.
 
 ### Trademarks & Nominative Fair Use
-
-**Laravel®** is a registered trademark of Taylor Otwell. **PHP®**, **Docker®**, **Nginx®**, **PostgreSQL®**, and **Redis®** are trademarks of their respective owners. Their mention in this repository is strictly nominative and descriptive under fair use, and does not imply affiliation, sponsorship, or endorsement.
+**Laravel®** is a registered trademark of Taylor Otwell. **PHP®**, **Docker®**, **Nginx®**, **PostgreSQL®**, and **Redis®** are trademarks of their respective owners. Mention in this repository is strictly nominative and descriptive under fair use.

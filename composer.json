@@ -1,0 +1,17 @@
+{
+    "name": "isora/stratum-laravel",
+    "description": "Enterprise PHP 8.4 / Laravel Workload for Stratum Sovereign Multi-Tenant Architecture",
+    "keywords": ["laravel", "stratum", "multi-tenant", "sovereign", "docker"],
+    "license": "Apache-2.0",
+    "type": "project",
+    "require": {
+        "php": "^8.2|^8.3|^8.4"
+    },
+    "config": {
+        "optimize-autoloader": true,
+        "preferred-install": "dist",
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}

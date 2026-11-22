@@ -1,4 +1,4 @@
-# Stratum Git Line Ending & Attributes Configuration
+# Normalize line endings across Windows/Linux hosts so container scripts never get CRLF
 * text=auto eol=lf
 *.sh text eol=lf
 *.bash text eol=lf
@@ -8,4 +8,4 @@
 *.md text eol=lf
 *.php text eol=lf
 Dockerfile text eol=lf
-.env.example text eol=lf
+.env* text eol=lf

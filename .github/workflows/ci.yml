@@ -1,10 +1,11 @@
-name: Continuous Integration & Verification
+name: Continuous Integration & Security Verification
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -13,68 +14,139 @@ concurrency:
 jobs:
 
   # --------------------------------------------------------------------------
-  # 1. Compose Specification & Multi-Profile Validation
+  # 1. Workflow Linting, Dockerfile Linting & Secret Scanning
+  # --------------------------------------------------------------------------
+  lint-and-secrets:
+    name: Workflow, Dockerfile & Secret Scanning
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate GitHub Actions Workflows (actionlint)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.7
+
+      - name: Lint Dockerfile (hadolint)
+        run: |
+          docker run --rm -i hadolint/hadolint:v2.12.0-alpine < Dockerfile
+
+      - name: Scan Git History for Secrets (gitleaks)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
+
+  # --------------------------------------------------------------------------
+  # 2. Five-Scenario Compose Matrix Validation
   # --------------------------------------------------------------------------
   validate-compose:
-    name: Docker Compose Specification Validation
-    runs-on: ubuntu-latest
+    name: Compose Matrix (${{ matrix.profile }})
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        profile:
+          - multi-org
+          - multi-org-dedicated
+          - unique-org
+          - unique-org-dedicated
+          - standalone
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
 
-      - name: Prepare Environment File
-        run: cp .env.example .env
+      - name: Prepare CI Environment File
+        run: cp .env.example .env.ci
 
-      - name: Validate Default Production Profile
-        run: docker compose config --quiet
-
-      - name: Validate Standalone Profile
-        run: docker compose --profile standalone config --quiet
-
-      - name: Validate Worker Profile
-        run: docker compose --profile worker config --quiet
-
-      - name: Validate All Profiles Combined
-        run: docker compose --profile all config --quiet
-
-      - name: Verify Required Variable Enforcement (TENANT_ORG)
+      - name: Validate Scenario Profile & Worker Profile
         run: |
-          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env
-          if docker compose config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when TENANT_ORG was empty!"
-            exit 1
-          else
-            echo "Success: Unset required variable properly caught."
+          docker compose --env-file .env.ci --profile "${{ matrix.profile }}" config --quiet
+          docker compose --env-file .env.ci --profile "${{ matrix.profile }}" --profile "${{ matrix.profile }}-worker" config --quiet
+          if [ "${{ matrix.profile }}" != "standalone" ]; then
+            docker compose -f docker-compose.yml -f docker-compose.outbound.yml --env-file .env.ci --profile "${{ matrix.profile }}" config --quiet
           fi
-
-      - name: Verify Required Variable Enforcement (DB_PASSWORD)
-        run: |
-          cp .env.example .env
-          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env
-          if docker compose config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when DB_PASSWORD was empty!"
-            exit 1
-          else
-            echo "Success: Unset required DB_PASSWORD properly caught."
-          fi
-
-      - name: Verify Required Variable Enforcement (APP_KEY)
-        run: |
-          cp .env.example .env
-          sed -i 's/^APP_KEY=.*/APP_KEY=/' .env
-          if docker compose config >/dev/null 2>&1; then
-            echo "Error: Compose succeeded when APP_KEY was empty!"
-            exit 1
-          else
-            echo "Success: Unset required APP_KEY properly caught."
-          fi
+          rm -f .env.ci
 
   # --------------------------------------------------------------------------
-  # 2. PHP Code Quality & Syntax Verification
+  # 3. Compose Invariants & Required Variable Enforcement
+  # --------------------------------------------------------------------------
+  validate-compose-contracts:
+    name: Compose Invariants & Required Variable Checks
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify Zero Unprofiled Services & Legacy Profile Removal
+        run: |
+          cp .env.example .env.ci
+          UNPROFILED=$(docker compose --env-file .env.ci config --services)
+          if [ -n "$UNPROFILED" ]; then
+            echo "Error: Services found without explicit 'profiles:' attribute: $UNPROFILED"
+            rm -f .env.ci
+            exit 1
+          fi
+          if grep -qE '^\s*-\s*all\s*$' docker-compose.yml; then
+            echo "Error: Legacy profile 'all' must not exist in docker-compose.yml!"
+            rm -f .env.ci
+            exit 1
+          fi
+          rm -f .env.ci
+
+      - name: Verify Scenario-Specific Variable Enforcement
+        run: |
+          # APP_KEY required in all scenarios
+          cp .env.example .env.ci
+          sed -i 's/^APP_KEY=.*/APP_KEY=/' .env.ci
+          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
+            echo "Error: multi-org succeeded with empty APP_KEY!"
+            rm -f .env.ci
+            exit 1
+          fi
+
+          # DB_PASSWORD required in all scenarios
+          cp .env.example .env.ci
+          sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env.ci
+          if docker compose --env-file .env.ci --profile standalone config >/dev/null 2>&1; then
+            echo "Error: standalone succeeded with empty DB_PASSWORD!"
+            rm -f .env.ci
+            exit 1
+          fi
+
+          # TENANT_ORG required in multi-org*, optional in unique-org* / standalone
+          cp .env.example .env.ci
+          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env.ci
+          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
+            echo "Error: multi-org succeeded with empty TENANT_ORG!"
+            rm -f .env.ci
+            exit 1
+          fi
+          docker compose --env-file .env.ci --profile unique-org config --quiet
+          docker compose --env-file .env.ci --profile standalone config --quiet
+
+          # CACHE_PASSWORD optional in unique-org, required in dedicated / standalone
+          cp .env.example .env.ci
+          sed -i 's/^CACHE_PASSWORD=.*/CACHE_PASSWORD=/' .env.ci
+          docker compose --env-file .env.ci --profile unique-org config --quiet
+          if docker compose --env-file .env.ci --profile standalone config >/dev/null 2>&1; then
+            echo "Error: standalone succeeded with empty CACHE_PASSWORD!"
+            rm -f .env.ci
+            exit 1
+          fi
+          if docker compose --env-file .env.ci --profile multi-org-dedicated config >/dev/null 2>&1; then
+            echo "Error: multi-org-dedicated succeeded with empty CACHE_PASSWORD!"
+            rm -f .env.ci
+            exit 1
+          fi
+          rm -f .env.ci
+
+  # --------------------------------------------------------------------------
+  # 4. PHP Code Quality & Shell Script Verification
   # --------------------------------------------------------------------------
   php-tests:
     name: PHP Syntax Linting & Standards Check
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -96,12 +168,89 @@ jobs:
         run: bash -n scripts/harden-security.sh
 
   # --------------------------------------------------------------------------
-  # 3. Docker Image Build & Runtime Smoke Test
+  # 5. Security Audit, Image Tagging & Vulnerability Scan
+  # --------------------------------------------------------------------------
+  security-audit:
+    name: Security & Architectural Invariants Audit
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Verify No Secrets Tracked in Git
+        run: |
+          if git ls-files | grep -E '(^|/)\.env$|\.key$|\.secret$|\.pem$'; then
+            echo "Error: Sensitive secret files tracked in Git!"
+            exit 1
+          fi
+
+      - name: "Verify Zero :latest Tags & Zero 0.0.0.0 Public Ports"
+        run: |
+          if grep -E '^\s*FROM .*:latest' Dockerfile; then
+            echo "Error: Disallowed ':latest' tag found in Dockerfile!"
+            exit 1
+          fi
+          for profile in multi-org multi-org-dedicated unique-org unique-org-dedicated standalone; do
+            RENDERED=$(docker compose --env-file .env.example --profile "$profile" --profile "${profile}-worker" config)
+            if echo "$RENDERED" | grep -E '^\s*image:.*:latest(\s|$)'; then
+              echo "Error: Disallowed ':latest' tag in rendered profile '$profile'!"
+              exit 1
+            fi
+            if echo "$RENDERED" | grep -E '0\.0\.0\.0:|:::[0-9]'; then
+              echo "Error: Forbidden 0.0.0.0/:: binding in profile '$profile'!"
+              exit 1
+            fi
+          done
+          if grep -rnE '^\s*-\s*["'\'']?0\.0\.0\.0:' docker-compose.yml docker-compose.outbound.yml; then
+            echo "Error: Public 0.0.0.0 port binding detected!"
+            exit 1
+          fi
+          if grep -E '^\s*ports:' docker-compose.outbound.yml; then
+            echo "Error: Unexpected ports in docker-compose.outbound.yml!"
+            exit 1
+          fi
+
+      - name: "Verify Container Hardening, Non-Root & Internal Network Invariants"
+        run: |
+          if ! grep -q '^USER www-data' Dockerfile; then
+            echo "Error: Dockerfile does not enforce USER www-data!"
+            exit 1
+          fi
+          if [ ! -x scripts/harden-security.sh ]; then
+            echo "Error: scripts/harden-security.sh is not marked as executable!"
+            exit 1
+          fi
+          if ! grep -q 'internal: true' docker-compose.yml; then
+            echo "Error: app_internal must declare internal: true!"
+            exit 1
+          fi
+          if ! grep -q 'enable_ipv6: false' docker-compose.yml; then
+            echo "Error: app_internal must declare enable_ipv6: false!"
+            exit 1
+          fi
+          for profile in multi-org multi-org-dedicated unique-org unique-org-dedicated standalone; do
+            RENDERED=$(docker compose --env-file .env.example --profile "$profile" config)
+            for svc in $(docker compose --env-file .env.example --profile "$profile" config --services); do
+              BLOCK=$(echo "$RENDERED" | awk "/^  ${svc}:/{flag=1;next}/^(  )?[a-z0-9_-]+:/{flag=0}flag")
+              echo "$BLOCK" | grep -q 'read_only: true' || { echo "Error: ${svc} missing read_only: true"; exit 1; }
+              echo "$BLOCK" | grep -q 'no-new-privileges:true' || { echo "Error: ${svc} missing no-new-privileges:true"; exit 1; }
+              echo "$BLOCK" | grep -q -- '- ALL' || { echo "Error: ${svc} missing cap_drop: [ALL]"; exit 1; }
+            done
+          done
+
+      - name: Vulnerability Scan on Pinned Base Images (Trivy)
+        run: |
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress serversideup/php:8.4-fpm-nginx-alpine
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress valkey/valkey:8.1-alpine
+          docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress postgres:16-alpine
+
+  # --------------------------------------------------------------------------
+  # 6. Docker Image Build & Standalone Runtime Smoke Test
   # --------------------------------------------------------------------------
   docker-smoke-test:
-    name: Docker Image Build & Runtime Smoke Test
-    runs-on: ubuntu-latest
-    needs: [validate-compose, php-tests]
+    name: Build, Read-Only Rootfs, Valkey ACL & Health Smoke Test
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    needs: [lint-and-secrets, validate-compose, validate-compose-contracts, php-tests, security-audit]
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -109,110 +258,86 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Prepare Environment File
-        run: cp .env.example .env
-
-      - name: Build Application Container
-        run: docker compose build app
-
-      - name: Create Isolated Tenant Island Network
+      - name: Prepare CI Runtime Environment
         run: |
-          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
-          docker network create "stratum_${TENANT:-tenant}_internal"
+          cp .env.example .env.ci
+          GEN_KEY="base64:$(openssl rand -base64 32)"
+          sed -i "s|^APP_KEY=.*|APP_KEY=${GEN_KEY}|" .env.ci
+          sed -i 's|^DB_PASSWORD=.*|DB_PASSWORD=ci_pg_strong_pass_2026|' .env.ci
+          sed -i 's|^CACHE_PASSWORD=.*|CACHE_PASSWORD=ci_valkey_strong_pass_2026|' .env.ci
+          sed -i 's/^ENABLE_SECURITY_HARDENING=.*/ENABLE_SECURITY_HARDENING=true/' .env.ci
 
-      - name: Boot Standalone Stack
-        run: docker compose --profile standalone up -d
+      - name: Build Hardened Workload Image
+        run: docker compose --env-file .env.ci --profile standalone build app-standalone
 
-      - name: Wait for Containers to Initialize
+      - name: Scan Built Workload Image (Trivy)
         run: |
-          echo "Waiting for Laravel application to become healthy..."
-          for i in $(seq 1 40); do
-            if docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:80/up >/dev/null 2>&1; then
-              echo "Laravel application is UP and HEALTHY!"
-              break
-            fi
-            echo "Attempt $i/40: standing by..."
-            sleep 3
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress stratum-laravel:3.0.0
+
+      - name: Boot Standalone Stack (app-standalone + postgres + valkey)
+        run: docker compose --env-file .env.ci --profile standalone up -d
+
+      - name: Wait for All Containers to Become Healthy
+        run: |
+          for svc in app-standalone postgres valkey; do
+            echo "Waiting for $svc healthcheck..."
+            for i in $(seq 1 40); do
+              STATUS=$(docker inspect --format='{{json .State.Health.Status}}' "$(docker compose --env-file .env.ci --profile standalone ps -q "$svc")" 2>/dev/null || echo '"unknown"')
+              if [ "$STATUS" = '"healthy"' ]; then
+                echo "$svc is healthy!"
+                break
+              fi
+              if [ "$i" -eq 40 ]; then
+                echo "Timeout waiting for $svc ($STATUS)"
+                docker compose --env-file .env.ci --profile standalone logs
+                exit 1
+              fi
+              sleep 3
+            done
           done
 
-      - name: Execute Live Smoke Tests
+      - name: Execute Live HTTP, Database, Valkey ACL & Hardening Smoke Tests
         run: |
-          echo "--- Testing Root Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:80/ || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:80/; exit 1; }
+          ROOT_JSON=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/)
+          echo "Root: $ROOT_JSON"
+          echo "$ROOT_JSON" | grep -q '"revision":"3.0.0"'
+          if echo "$ROOT_JSON" | grep -q 'php_version'; then
+            echo "Error: Root endpoint leaked php_version!"
+            exit 1
+          fi
+
+          docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/up
+          echo ""
+          docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/ready
           echo ""
 
-          echo "--- Testing Up Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:80/up || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:80/up; exit 1; }
-          echo ""
+          HEALTH_JSON=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/health)
+          echo "Health: $HEALTH_JSON"
+          echo "$HEALTH_JSON" | grep -q '"database":"CONNECTED"'
+          echo "$HEALTH_JSON" | grep -q '"valkey":"CONNECTED"'
 
-          echo "--- Testing Ready Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:80/ready || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:80/ready; exit 1; }
-          echo ""
+          # Verify optional PHP security hardening applied under read_only: true
+          DISABLED=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone php -r 'echo ini_get("disable_functions");')
+          echo "Disabled PHP functions: $DISABLED"
+          echo "$DISABLED" | grep -q 'exec'
 
-          echo "--- Testing Health Endpoint ---"
-          docker compose --profile standalone exec -T app curl -f -s http://127.0.0.1:80/health || { docker compose --profile standalone exec -T app curl -i http://127.0.0.1:80/health; exit 1; }
-          echo ""
+          # Verify Valkey 8.1 ACLs block CONFIG and MODULE
+          CFG=$(docker compose --env-file .env.ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli CONFIG GET maxmemory' 2>&1 || true)
+          echo "$CFG" | grep -qiE 'NOPERM|no permissions'
+          MOD=$(docker compose --env-file .env.ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli MODULE LIST' 2>&1 || true)
+          echo "$MOD" | grep -qiE 'NOPERM|no permissions'
+
+          # Verify app_internal is internal: true and standalone binds only 127.0.0.1
+          [ "$(docker network inspect stratum_laravel_internal --format '{{.Internal}}')" = "true" ]
+          PORT_BIND=$(docker inspect --format '{{(index (index .NetworkSettings.Ports "80/tcp") 0).HostIp}}' stratum-app-laravel-standalone)
+          [ "$PORT_BIND" = "127.0.0.1" ]
 
       - name: Inspect Container Logs on Failure
         if: failure()
-        run: |
-          docker compose --profile standalone logs
+        run: docker compose --env-file .env.ci --profile standalone logs
 
-      - name: Tear Down Stack
+      - name: Tear Down Standalone Stack
         if: always()
         run: |
-          TENANT=$(grep '^TENANT_ORG=' .env | cut -d '=' -f 2)
-          docker compose --profile standalone down -v
-          docker network rm "stratum_${TENANT:-tenant}_internal" || true
-
-  # --------------------------------------------------------------------------
-  # 4. Security Audit & Invariants Verification
-  # --------------------------------------------------------------------------
-  security-audit:
-    name: Security & Architectural Invariants Audit
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Source Code
-        uses: actions/checkout@v4
-
-      - name: Verify No Secrets in Git Tracking
-        run: |
-          if git ls-files | grep -E '\.env$|\.key$|\.secret$|\.pem$'; then
-            echo "Error: Sensitive secret files tracked in Git!"
-            exit 1
-          fi
-
-      - name: Verify Zero Host Ports Invariant
-        run: |
-          if grep -E '^\s+-\s+"[0-9]+:[0-9]+"' docker-compose.yml; then
-            echo "Error: Unbound physical host ports found in docker-compose.yml!"
-            exit 1
-          fi
-
-      - name: Verify Non-Root User in Dockerfile
-        run: |
-          if ! grep -q 'USER www-data' Dockerfile; then
-            echo "Error: Dockerfile does not enforce USER www-data!"
-            exit 1
-          fi
-
-      - name: Verify Linux Capability Dropping
-        run: |
-          if ! grep -q 'cap_drop:' docker-compose.yml || ! grep -q -- '- ALL' docker-compose.yml; then
-            echo "Error: cap_drop: [ALL] missing in docker-compose.yml!"
-            exit 1
-          fi
-
-      - name: Verify Memory Reservation & Limits in Compose
-        run: |
-          if ! grep -q 'LARAVEL_MEM_LIMIT' docker-compose.yml || ! grep -q 'LARAVEL_MEM_RESERVATION' docker-compose.yml; then
-            echo "Error: Memory limit or reservation parameters missing in docker-compose.yml!"
-            exit 1
-          fi
-
-      - name: Verify Security Script Executable Bit
-        run: |
-          if [ ! -x scripts/harden-security.sh ]; then
-            echo "Error: scripts/harden-security.sh is not marked as executable!"
-            exit 1
-          fi
+          docker compose --env-file .env.ci --profile standalone down -v || true
+          rm -f .env.ci

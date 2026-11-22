@@ -352,6 +352,44 @@ services:
       com.stratum-core.organization: "${TENANT_ORG:-default}"
 
   # --------------------------------------------------------------------------
+  # Scenario 5: Standalone Local Development (app_internal ONLY + 127.0.0.1)
+  # --------------------------------------------------------------------------
+  app-standalone:
+    <<: *app-common
+    container_name: stratum-app-${APP_PROJECT:-laravel}-standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${APP_LOCAL_PORT:-8080}:80"
+    environment:
+      <<: *app-env
+      TENANT_ORG: "${TENANT_ORG:-default}"
+      APP_ENV: "${APP_ENV:-local}"
+      DB_HOST: postgres
+      CACHE_HOST: valkey
+      REDIS_HOST: valkey
+      CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in standalone profile}"
+      REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in standalone profile}"
+      CACHE_STORE: "${CACHE_STORE:-redis}"
+      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
+      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
+    networks:
+      app_internal:
+        aliases:
+          - app
+          - laravel
+          - app-${APP_PROJECT:-laravel}
+    profiles:
+      - standalone
+    labels:
+      <<: *app-labels
+      com.stratum-core.scenario: "standalone"
+      com.stratum-core.organization: "${TENANT_ORG:-default}"
+
+  # --------------------------------------------------------------------------
   # Isolated Queue Worker for Dedicated & Standalone Profiles (app_internal ONLY)
   # --------------------------------------------------------------------------
   worker-dedicated:

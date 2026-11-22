@@ -367,7 +367,7 @@ services:
       com.stratum-core.organization: "${TENANT_ORG:-default}"
 
   # --------------------------------------------------------------------------
-  # Scenario 5: Standalone Local Development (app_internal ONLY + 127.0.0.1)
+  # Scenario 5: Standalone Local Development (app_internal + standalone_local -> 127.0.0.1)
   # --------------------------------------------------------------------------
   app-standalone:
     <<: *app-common
@@ -397,6 +397,7 @@ services:
           - app
           - laravel
           - app-${APP_PROJECT:-laravel}
+      standalone_local: {}
     profiles:
       - standalone
     labels:
@@ -602,6 +603,16 @@ networks:
     labels:
       com.stratum-core.managed-by: "stratum-laravel"
       com.stratum-core.role: "app-internal"
+  # Local bridge used ONLY by app-standalone so Docker binds 127.0.0.1 host ports
+  standalone_local:
+    name: ${APP_STANDALONE_NETWORK:-stratum_${APP_PROJECT:-laravel}_standalone_local}
+    driver: bridge
+    enable_ipv6: false
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+    labels:
+      com.stratum-core.managed-by: "stratum-laravel"
+      com.stratum-core.role: "standalone-local"
 
 volumes:
   laravel_storage:

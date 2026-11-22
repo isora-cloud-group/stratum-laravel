@@ -15,7 +15,15 @@ services:
     networks:
       stratum_outbound: {}
 
+  app-multi-org-dedicated:
+    networks:
+      stratum_outbound: {}
+
   app-unique-org:
+    networks:
+      stratum_outbound: {}
+
+  app-unique-org-dedicated:
     networks:
       stratum_outbound: {}
 

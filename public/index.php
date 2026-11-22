@@ -3,7 +3,7 @@
 /**
  * ============================================================================
  * STRATUM-LARAVEL — Enterprise Workload Entrypoint & Health Probe
- * Repository: stratum-laravel
+ * Repository: stratum-laravel (v3.0.0)
  * Isolation by design, not by discipline.
  * ============================================================================
  */
@@ -34,7 +34,8 @@ if (file_exists(__DIR__ . '/../bootstrap/app.php')) {
 // Provides immediate container health, readiness probes, and service identity
 // ----------------------------------------------------------------------------
 $uri = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
-$tenant = getenv('TENANT_ORG') ?: 'tenant';
+$tenant = getenv('TENANT_ORG') ?: 'default';
+$project = getenv('APP_PROJECT') ?: 'laravel';
 
 // A. Laravel 11/12 Standard Up Endpoint & Gateway Readiness Probe
 if ($uri === '/up' || $uri === '/ready') {
@@ -42,82 +43,99 @@ if ($uri === '/up' || $uri === '/ready') {
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
         'status' => 'UP',
+        'project' => $project,
         'tenant' => $tenant,
         'timestamp' => gmdate('Y-m-d\TH:i:s\Z')
     ]);
     exit;
 }
 
-// B. Deep Infrastructure Health Check (PostgreSQL & Redis)
+// B. Deep Infrastructure Health Check (PostgreSQL & Valkey RESP)
 if ($uri === '/health') {
     $db_status = 'STANDBY';
-    $redis_status = 'STANDBY';
+    $cache_status = 'STANDBY';
+    $cache_store = strtolower(getenv('CACHE_STORE') ?: 'redis');
 
-    // Test PostgreSQL connectivity if pdo_pgsql extension and password are present
-    if (extension_loaded('pdo_pgsql') && getenv('DB_PASSWORD')) {
+    $db_password = getenv('DB_PASSWORD') ?: '';
+    if (extension_loaded('pdo_pgsql') && $db_password !== '') {
         try {
             $host = getenv('DB_HOST') ?: 'stratum-database-nginx';
             $port = getenv('DB_PORT') ?: '5432';
-            $database = getenv('DB_DATABASE') ?: "{$tenant}_db";
-            $username = getenv('DB_USERNAME') ?: "{$tenant}_user";
-            $password = getenv('DB_PASSWORD');
-            $dsn = "pgsql:host={$host};port={$port};dbname={$database}";
+            $database = getenv('DB_NAME') ?: getenv('DB_DATABASE') ?: "{$tenant}_{$project}";
+            $username = getenv('DB_USER') ?: getenv('DB_USERNAME') ?: "{$tenant}_{$project}";
+            $sslmode = getenv('DB_SSLMODE') ?: 'prefer';
+            $dsn = "pgsql:host={$host};port={$port};dbname={$database};sslmode={$sslmode}";
 
-            $pdo = new PDO($dsn, $username, $password, [
+            $pdo = new PDO($dsn, $username, $db_password, [
                 PDO::ATTR_TIMEOUT => 2,
-                PDO::ATTR_ERRMODE => PDO::ERRMODE_SILENT
+                PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION
             ]);
+            $pdo->query('SELECT 1');
             $db_status = 'CONNECTED';
         } catch (\Throwable $e) {
             $db_status = 'UNREACHABLE';
         }
     }
 
-    // Test Redis connectivity if phpredis extension and password are present
-    if (extension_loaded('redis') && getenv('REDIS_PASSWORD')) {
+    // Test Valkey connectivity via phpredis RESP client (Redis class used nominatively for RESP protocol)
+    $cache_password = getenv('CACHE_PASSWORD') ?: getenv('REDIS_PASSWORD') ?: '';
+    if (in_array($cache_store, ['database', 'file', 'array', 'null'], true)) {
+        $cache_status = 'DISABLED';
+    } elseif (extension_loaded('redis') && $cache_password !== '') {
         try {
-            $host = getenv('REDIS_HOST') ?: 'redis';
-            $port = (int)(getenv('REDIS_PORT') ?: 6379);
-            $password = getenv('REDIS_PASSWORD');
+            $cache_host = getenv('CACHE_HOST') ?: getenv('REDIS_HOST') ?: 'valkey';
+            $cache_port = (int)(getenv('CACHE_PORT') ?: getenv('REDIS_PORT') ?: 6379);
 
-            $redis = new Redis();
-            if ($redis->connect($host, $port, 2.0)) {
-                if ($redis->auth($password)) {
-                    $redis_status = 'CONNECTED';
+            $client = new Redis();
+            if ($client->connect($cache_host, $cache_port, 2.0)) {
+                if ($client->auth($cache_password)) {
+                    $pong = $client->ping();
+                    if ($pong === true || (is_string($pong) && stripos($pong, 'PONG') !== false)) {
+                        $cache_status = 'CONNECTED';
+                    } else {
+                        $cache_status = 'UNREACHABLE';
+                    }
+                } else {
+                    $cache_status = 'UNREACHABLE';
                 }
-                $redis->close();
+                $client->close();
+            } else {
+                $cache_status = 'UNREACHABLE';
             }
         } catch (\Throwable $e) {
-            $redis_status = 'UNREACHABLE';
+            $cache_status = 'UNREACHABLE';
         }
     }
 
-    http_response_code(200);
+    $healthy = ($db_status !== 'UNREACHABLE' && $cache_status !== 'UNREACHABLE');
+    http_response_code($healthy ? 200 : 503);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode([
-        'status' => 'UP',
+        'status' => $healthy ? 'UP' : 'DEGRADED',
+        'project' => $project,
         'tenant' => $tenant,
         'environment' => getenv('APP_ENV') ?: 'production',
         'timestamp' => gmdate('Y-m-d\TH:i:s\Z'),
         'components' => [
             'database' => $db_status,
-            'cache' => $redis_status
+            'valkey' => $cache_status,
+            'cache_store' => $cache_store
         ]
     ]);
     exit;
 }
 
-// C. Root Discovery Endpoint
+// C. Root Discovery Endpoint (without exposing PHP version fingerprint)
 http_response_code(200);
 header('Content-Type: application/json; charset=utf-8');
 echo json_encode([
     'service' => 'stratum-laravel',
     'workload' => 'laravel-app',
     'pattern' => 'Stratum Sovereign Consumer (Tier 3)',
-    'revision' => '2.2.0',
+    'revision' => '3.0.0',
     'status' => 'OPERATIONAL',
+    'project' => $project,
     'tenant' => $tenant,
     'environment' => getenv('APP_ENV') ?: 'production',
-    'php_version' => PHP_VERSION,
     'slogan' => 'Isolation by design, not by discipline.'
 ]);

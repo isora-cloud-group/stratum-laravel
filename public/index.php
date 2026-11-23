@@ -3,7 +3,7 @@
 /**
  * ============================================================================
  * STRATUM-LARAVEL — Enterprise Workload Entrypoint & Health Probe
- * Repository: stratum-laravel (v3.0.0)
+ * Repository: stratum-laravel (v3.1.0)
  * Isolation by design, not by discipline.
  * ============================================================================
  */
@@ -78,7 +78,9 @@ if ($uri === '/health') {
     }
 
     // Test Valkey connectivity via phpredis RESP client (Redis class used nominatively for RESP protocol)
+    $cache_user = getenv('CACHE_USER') ?: getenv('REDIS_USERNAME') ?: '';
     $cache_password = getenv('CACHE_PASSWORD') ?: getenv('REDIS_PASSWORD') ?: '';
+    $cache_prefix = getenv('CACHE_PREFIX') ?: getenv('REDIS_PREFIX') ?: '';
     if (in_array($cache_store, ['database', 'file', 'array', 'null'], true)) {
         $cache_status = 'DISABLED';
     } elseif (extension_loaded('redis') && $cache_password !== '') {
@@ -88,7 +90,13 @@ if ($uri === '/health') {
 
             $client = new Redis();
             if ($client->connect($cache_host, $cache_port, 2.0)) {
-                if ($client->auth($cache_password)) {
+                $auth_ok = $cache_user !== ''
+                    ? $client->auth([$cache_user, $cache_password])
+                    : $client->auth($cache_password);
+                if ($auth_ok) {
+                    if ($cache_prefix !== '') {
+                        $client->setOption(Redis::OPT_PREFIX, $cache_prefix);
+                    }
                     $pong = $client->ping();
                     if ($pong === true || (is_string($pong) && stripos($pong, 'PONG') !== false)) {
                         $cache_status = 'CONNECTED';
@@ -132,7 +140,7 @@ echo json_encode([
     'service' => 'stratum-laravel',
     'workload' => 'laravel-app',
     'pattern' => 'Stratum Sovereign Consumer (Tier 3)',
-    'revision' => '3.0.0',
+    'revision' => '3.1.0',
     'status' => 'OPERATIONAL',
     'project' => $project,
     'tenant' => $tenant,

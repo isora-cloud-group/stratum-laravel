@@ -38,20 +38,18 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.2 detect --source=/repo --verbose --no-banner
 
   # --------------------------------------------------------------------------
-  # 2. Five-Scenario Compose Matrix Validation
+  # 2. Three-Mode Compose Matrix Validation
   # --------------------------------------------------------------------------
   validate-compose:
-    name: Compose Matrix (${{ matrix.profile }})
+    name: Compose Matrix (${{ matrix.mode }})
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
-        profile:
-          - multi-org
-          - multi-org-dedicated
-          - unique-org
-          - unique-org-dedicated
-          - standalone
+        mode:
+          - delegated
+          - isolated
+          - test
     steps:
       - name: Checkout Source Code
         uses: actions/checkout@v4
@@ -59,12 +57,12 @@ jobs:
       - name: Prepare CI Environment File
         run: cp .env.example .env.ci
 
-      - name: Validate Scenario Profile & Worker Profile
+      - name: Validate Mode Profile, Worker Profile & Outbound Override
         run: |
-          docker compose --env-file .env.ci --profile "${{ matrix.profile }}" config --quiet
-          docker compose --env-file .env.ci --profile "${{ matrix.profile }}" --profile "${{ matrix.profile }}-worker" config --quiet
-          if [ "${{ matrix.profile }}" != "standalone" ]; then
-            docker compose -f docker-compose.yml -f docker-compose.outbound.yml --env-file .env.ci --profile "${{ matrix.profile }}" config --quiet
+          docker compose --env-file .env.ci --profile "${{ matrix.mode }}" config --quiet
+          docker compose --env-file .env.ci --profile "${{ matrix.mode }}" --profile "${{ matrix.mode }}-worker" config --quiet
+          if [ "${{ matrix.mode }}" != "test" ]; then
+            docker compose -f docker-compose.yml -f docker-compose.outbound.yml --env-file .env.ci --profile "${{ matrix.mode }}" config --quiet
           fi
           rm -f .env.ci
 
@@ -87,55 +85,72 @@ jobs:
             rm -f .env.ci
             exit 1
           fi
-          if grep -qE '^\s*-\s*all\s*$' docker-compose.yml; then
-            echo "Error: Legacy profile 'all' must not exist in docker-compose.yml!"
+          if grep -qE '^\s*-\s*(all|multi-org|multi-org-dedicated|unique-org|unique-org-dedicated|standalone)\s*$' docker-compose.yml; then
+            echo "Error: Retired legacy profile found in docker-compose.yml!"
             rm -f .env.ci
             exit 1
           fi
           rm -f .env.ci
 
-      - name: Verify Scenario-Specific Variable Enforcement
+      - name: Verify Mode-Specific Variable Enforcement
         run: |
-          # APP_KEY required in all scenarios
+          # APP_KEY required in all modes
           cp .env.example .env.ci
           sed -i 's/^APP_KEY=.*/APP_KEY=/' .env.ci
-          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
-            echo "Error: multi-org succeeded with empty APP_KEY!"
+          if docker compose --env-file .env.ci --profile delegated config >/dev/null 2>&1; then
+            echo "Error: delegated succeeded with empty APP_KEY!"
             rm -f .env.ci
             exit 1
           fi
 
-          # DB_PASSWORD required in all scenarios
+          # DB_PASSWORD & CACHE_PASSWORD required in all modes
           cp .env.example .env.ci
           sed -i 's/^DB_PASSWORD=.*/DB_PASSWORD=/' .env.ci
-          if docker compose --env-file .env.ci --profile standalone config >/dev/null 2>&1; then
-            echo "Error: standalone succeeded with empty DB_PASSWORD!"
+          if docker compose --env-file .env.ci --profile test config >/dev/null 2>&1; then
+            echo "Error: test succeeded with empty DB_PASSWORD!"
             rm -f .env.ci
             exit 1
           fi
 
-          # TENANT_ORG required in multi-org*, optional in unique-org* / standalone
-          cp .env.example .env.ci
-          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env.ci
-          if docker compose --env-file .env.ci --profile multi-org config >/dev/null 2>&1; then
-            echo "Error: multi-org succeeded with empty TENANT_ORG!"
-            rm -f .env.ci
-            exit 1
-          fi
-          docker compose --env-file .env.ci --profile unique-org config --quiet
-          docker compose --env-file .env.ci --profile standalone config --quiet
-
-          # CACHE_PASSWORD optional in unique-org, required in dedicated / standalone
           cp .env.example .env.ci
           sed -i 's/^CACHE_PASSWORD=.*/CACHE_PASSWORD=/' .env.ci
-          docker compose --env-file .env.ci --profile unique-org config --quiet
-          if docker compose --env-file .env.ci --profile standalone config >/dev/null 2>&1; then
-            echo "Error: standalone succeeded with empty CACHE_PASSWORD!"
+          if docker compose --env-file .env.ci --profile delegated config >/dev/null 2>&1; then
+            echo "Error: delegated succeeded with empty CACHE_PASSWORD!"
             rm -f .env.ci
             exit 1
           fi
-          if docker compose --env-file .env.ci --profile multi-org-dedicated config >/dev/null 2>&1; then
-            echo "Error: multi-org-dedicated succeeded with empty CACHE_PASSWORD!"
+          if docker compose --env-file .env.ci --profile isolated config >/dev/null 2>&1; then
+            echo "Error: isolated succeeded with empty CACHE_PASSWORD!"
+            rm -f .env.ci
+            exit 1
+          fi
+
+          # TENANT_ORG required in delegated & isolated, optional in test
+          cp .env.example .env.ci
+          sed -i 's/^TENANT_ORG=.*/TENANT_ORG=/' .env.ci
+          if docker compose --env-file .env.ci --profile delegated config >/dev/null 2>&1; then
+            echo "Error: delegated succeeded with empty TENANT_ORG!"
+            rm -f .env.ci
+            exit 1
+          fi
+          if docker compose --env-file .env.ci --profile isolated config >/dev/null 2>&1; then
+            echo "Error: isolated succeeded with empty TENANT_ORG!"
+            rm -f .env.ci
+            exit 1
+          fi
+          docker compose --env-file .env.ci --profile test config --quiet
+
+          # VALKEY_HEALTHCHECK_PASSWORD optional in delegated, required in isolated & test
+          cp .env.example .env.ci
+          sed -i 's/^VALKEY_HEALTHCHECK_PASSWORD=.*/VALKEY_HEALTHCHECK_PASSWORD=/' .env.ci
+          docker compose --env-file .env.ci --profile delegated config --quiet
+          if docker compose --env-file .env.ci --profile isolated config >/dev/null 2>&1; then
+            echo "Error: isolated succeeded with empty VALKEY_HEALTHCHECK_PASSWORD!"
+            rm -f .env.ci
+            exit 1
+          fi
+          if docker compose --env-file .env.ci --profile test config >/dev/null 2>&1; then
+            echo "Error: test succeeded with empty VALKEY_HEALTHCHECK_PASSWORD!"
             rm -f .env.ci
             exit 1
           fi
@@ -190,14 +205,14 @@ jobs:
             echo "Error: Disallowed ':latest' tag found in Dockerfile!"
             exit 1
           fi
-          for profile in multi-org multi-org-dedicated unique-org unique-org-dedicated standalone; do
-            RENDERED=$(docker compose --env-file .env.example --profile "$profile" --profile "${profile}-worker" config)
+          for mode in delegated isolated test; do
+            RENDERED=$(docker compose --env-file .env.example --profile "$mode" --profile "${mode}-worker" config)
             if echo "$RENDERED" | grep -E '^\s*image:.*:latest(\s|$)'; then
-              echo "Error: Disallowed ':latest' tag in rendered profile '$profile'!"
+              echo "Error: Disallowed ':latest' tag in rendered mode '$mode'!"
               exit 1
             fi
             if echo "$RENDERED" | grep -E '0\.0\.0\.0:|:::[0-9]'; then
-              echo "Error: Forbidden 0.0.0.0/:: binding in profile '$profile'!"
+              echo "Error: Forbidden 0.0.0.0/:: binding in mode '$mode'!"
               exit 1
             fi
           done
@@ -228,9 +243,9 @@ jobs:
             echo "Error: app_internal must declare enable_ipv6: false!"
             exit 1
           fi
-          for profile in multi-org multi-org-dedicated unique-org unique-org-dedicated standalone; do
-            RENDERED=$(docker compose --env-file .env.example --profile "$profile" config)
-            for svc in $(docker compose --env-file .env.example --profile "$profile" config --services); do
+          for mode in delegated isolated test; do
+            RENDERED=$(docker compose --env-file .env.example --profile "$mode" config)
+            for svc in $(docker compose --env-file .env.example --profile "$mode" config --services); do
               BLOCK=$(echo "$RENDERED" | awk "/^  ${svc}:/{flag=1;next}/^(  )?[a-z0-9_-]+:/{flag=0}flag")
               echo "$BLOCK" | grep -q 'read_only: true' || { echo "Error: ${svc} missing read_only: true"; exit 1; }
               echo "$BLOCK" | grep -q 'no-new-privileges:true' || { echo "Error: ${svc} missing no-new-privileges:true"; exit 1; }
@@ -245,7 +260,7 @@ jobs:
           docker run --rm aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress postgres:16-alpine
 
   # --------------------------------------------------------------------------
-  # 6. Docker Image Build & Standalone Runtime Smoke Test
+  # 6. Docker Image Build & Test-Mode Runtime Smoke Test
   # --------------------------------------------------------------------------
   docker-smoke-test:
     name: Build, Read-Only Rootfs, Valkey ACL & Health Smoke Test
@@ -265,31 +280,32 @@ jobs:
           sed -i "s|^APP_KEY=.*|APP_KEY=${GEN_KEY}|" .env.ci
           sed -i 's|^DB_PASSWORD=.*|DB_PASSWORD=ci_pg_strong_pass_2026|' .env.ci
           sed -i 's|^CACHE_PASSWORD=.*|CACHE_PASSWORD=ci_valkey_strong_pass_2026|' .env.ci
+          sed -i 's|^VALKEY_HEALTHCHECK_PASSWORD=.*|VALKEY_HEALTHCHECK_PASSWORD=ci_valkey_hc_pass_2026|' .env.ci
           sed -i 's/^ENABLE_SECURITY_HARDENING=.*/ENABLE_SECURITY_HARDENING=true/' .env.ci
 
       - name: Build Hardened Workload Image
-        run: docker compose --env-file .env.ci --profile standalone build app-standalone
+        run: docker compose --env-file .env.ci --profile test build app-test
 
       - name: Scan Built Workload Image (Trivy)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress stratum-laravel:3.0.0
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.2 image --exit-code 0 --severity HIGH,CRITICAL --no-progress stratum-laravel:3.1.0
 
-      - name: Boot Standalone Stack (app-standalone + postgres + valkey)
-        run: docker compose --env-file .env.ci --profile standalone up -d
+      - name: Boot Test Stack (app-test + postgres + valkey)
+        run: docker compose --env-file .env.ci --profile test up -d
 
       - name: Wait for All Containers to Become Healthy
         run: |
-          for svc in app-standalone postgres valkey; do
+          for svc in app-test postgres valkey; do
             echo "Waiting for $svc healthcheck..."
             for i in $(seq 1 40); do
-              STATUS=$(docker inspect --format='{{json .State.Health.Status}}' "$(docker compose --env-file .env.ci --profile standalone ps -q "$svc")" 2>/dev/null || echo '"unknown"')
+              STATUS=$(docker inspect --format='{{json .State.Health.Status}}' "$(docker compose --env-file .env.ci --profile test ps -q "$svc")" 2>/dev/null || echo '"unknown"')
               if [ "$STATUS" = '"healthy"' ]; then
                 echo "$svc is healthy!"
                 break
               fi
               if [ "$i" -eq 40 ]; then
                 echo "Timeout waiting for $svc ($STATUS)"
-                docker compose --env-file .env.ci --profile standalone logs
+                docker compose --env-file .env.ci --profile test logs
                 exit 1
               fi
               sleep 3
@@ -298,46 +314,58 @@ jobs:
 
       - name: Execute Live HTTP, Database, Valkey ACL & Hardening Smoke Tests
         run: |
-          ROOT_JSON=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/)
+          ROOT_JSON=$(docker compose --env-file .env.ci --profile test exec -T app-test curl -fsS http://127.0.0.1:80/)
           echo "Root: $ROOT_JSON"
-          echo "$ROOT_JSON" | grep -q '"revision":"3.0.0"'
+          echo "$ROOT_JSON" | grep -q '"revision":"3.1.0"'
           if echo "$ROOT_JSON" | grep -q 'php_version'; then
             echo "Error: Root endpoint leaked php_version!"
             exit 1
           fi
 
-          docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/up
+          docker compose --env-file .env.ci --profile test exec -T app-test curl -fsS http://127.0.0.1:80/up
           echo ""
-          docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/ready
+          docker compose --env-file .env.ci --profile test exec -T app-test curl -fsS http://127.0.0.1:80/ready
           echo ""
 
-          HEALTH_JSON=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone curl -fsS http://127.0.0.1:80/health)
+          HEALTH_JSON=$(docker compose --env-file .env.ci --profile test exec -T app-test curl -fsS http://127.0.0.1:80/health)
           echo "Health: $HEALTH_JSON"
           echo "$HEALTH_JSON" | grep -q '"database":"CONNECTED"'
           echo "$HEALTH_JSON" | grep -q '"valkey":"CONNECTED"'
 
-          # Verify optional PHP security hardening applied under read_only: true
-          DISABLED=$(docker compose --env-file .env.ci --profile standalone exec -T app-standalone php -r 'echo ini_get("disable_functions");')
+          # Verify optional PHP security hardening (scripts/harden-security.sh) applied under read_only: true
+          DISABLED=$(docker compose --env-file .env.ci --profile test exec -T app-test php -r 'echo ini_get("disable_functions");')
           echo "Disabled PHP functions: $DISABLED"
-          echo "$DISABLED" | grep -q 'exec'
+          for fn in exec passthru shell_exec system proc_open; do
+            echo "$DISABLED" | grep -qw "$fn" || { echo "Error: '$fn' missing from disable_functions!"; exit 1; }
+          done
 
-          # Verify Valkey 8.1 ACLs block CONFIG and MODULE
-          CFG=$(docker compose --env-file .env.ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli CONFIG GET maxmemory' 2>&1 || true)
+          # Verify Valkey 8.1 ACLs: default off, healthcheck -@all +ping, prefix-scoped app user
+          DEF_AUTH=$(docker compose --env-file .env.ci --profile test exec -T valkey valkey-cli ping 2>&1 || true)
+          echo "$DEF_AUTH" | grep -qiE 'NOAUTH|NOPERM|WRONGPASS|disabled'
+
+          HC_PING=$(docker compose --env-file .env.ci --profile test exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_HEALTHCHECK_PASSWORD" valkey-cli --user healthcheck --no-auth-warning ping' 2>&1 || true)
+          echo "$HC_PING" | grep -q 'PONG'
+          HC_SET=$(docker compose --env-file .env.ci --profile test exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_HEALTHCHECK_PASSWORD" valkey-cli --user healthcheck --no-auth-warning SET tenant_laravel:hc bad' 2>&1 || true)
+          echo "$HC_SET" | grep -qiE 'NOPERM|no permissions'
+
+          APP_SET_OK=$(docker compose --env-file .env.ci --profile test exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_APP_PASSWORD" valkey-cli --user "$VALKEY_APP_USER" --no-auth-warning SET "${VALKEY_APP_PREFIX}smoke" ok' 2>&1)
+          [ "$APP_SET_OK" = "OK" ]
+          APP_CROSS_DENY=$(docker compose --env-file .env.ci --profile test exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_APP_PASSWORD" valkey-cli --user "$VALKEY_APP_USER" --no-auth-warning SET "other_prefix:smoke" bad' 2>&1 || true)
+          echo "$APP_CROSS_DENY" | grep -qiE 'NOPERM|no permissions'
+          CFG=$(docker compose --env-file .env.ci --profile test exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_APP_PASSWORD" valkey-cli --user "$VALKEY_APP_USER" --no-auth-warning CONFIG GET maxmemory' 2>&1 || true)
           echo "$CFG" | grep -qiE 'NOPERM|no permissions'
-          MOD=$(docker compose --env-file .env.ci --profile standalone exec -T valkey sh -c 'REDISCLI_AUTH="$VALKEY_PASSWORD" valkey-cli MODULE LIST' 2>&1 || true)
-          echo "$MOD" | grep -qiE 'NOPERM|no permissions'
 
-          # Verify app_internal is internal: true and standalone binds only 127.0.0.1
+          # Verify app_internal is internal: true and test mode binds only 127.0.0.1
           [ "$(docker network inspect stratum_laravel_internal --format '{{.Internal}}')" = "true" ]
-          PORT_BIND=$(docker inspect --format '{{(index (index .NetworkSettings.Ports "80/tcp") 0).HostIp}}' stratum-app-laravel-standalone)
+          PORT_BIND=$(docker inspect --format '{{(index (index .NetworkSettings.Ports "80/tcp") 0).HostIp}}' stratum-app-tenant-laravel-test)
           [ "$PORT_BIND" = "127.0.0.1" ]
 
       - name: Inspect Container Logs on Failure
         if: failure()
-        run: docker compose --env-file .env.ci --profile standalone logs
+        run: docker compose --env-file .env.ci --profile test logs
 
-      - name: Tear Down Standalone Stack
+      - name: Tear Down Test Stack
         if: always()
         run: |
-          docker compose --env-file .env.ci --profile standalone down -v || true
+          docker compose --env-file .env.ci --profile test down -v || true
           rm -f .env.ci

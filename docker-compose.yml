@@ -6,30 +6,28 @@
 #
 # Component ......... laravel-workload
 # Function .......... Sovereign Tier 3 Laravel application workload supporting
-#                     five explicit scenario profiles:
-#                       1) multi-org             (--profile multi-org)
-#                       2) multi-org-dedicated   (--profile multi-org-dedicated)
-#                       3) unique-org            (--profile unique-org)
-#                       4) unique-org-dedicated  (--profile unique-org-dedicated)
-#                       5) standalone            (--profile standalone)
-#                     Optional decoupled queue workers:
-#                       --profile multi-org-worker | unique-org-worker
-#                       --profile multi-org-dedicated-worker | unique-org-dedicated-worker
-#                       --profile standalone-worker
+#                     three explicit deployment modes:
+#                       1) delegated  (--profile delegated)
+#                       2) isolated   (--profile isolated)
+#                       3) test       (--profile test)
+#                     Optional mode-scoped decoupled queue workers:
+#                       --profile delegated-worker
+#                       --profile isolated-worker | --profile test-worker
 # Artifact .......... docker-compose.yml
-# Revision .......... 3.0.0
+# Revision .......... 3.1.0
 # Status ............ Production (Unattended & Scalable)
 #
 # ----------------------------------------------------------------------------
 # ARCHITECTURAL CONTRACT
 # ----------------------------------------------------------------------------
 # - Zero Unprofiled Services: Every service explicitly declares `profiles:`.
-#   Legacy `all` profile is removed.
-# - Zero Public Ports: Never bind 0.0.0.0 or ::.
+# - Exclusive Modes: Never combine delegated, isolated, and test concurrently.
+# - Zero Public Ports: Never bind 0.0.0.0 or ::. Only `test` binds 127.0.0.1.
 # - Network Ownership: Never declare `internal: true` on external networks
-#   (`tenant_network`, `stratum_applications`, `stratum_outbound`).
-# - Optional Outbound Web Egress: Disabled by default; attach web services only
-#   via `-f docker-compose.yml -f docker-compose.outbound.yml`.
+#   (`tenant_network`, `stratum_outbound`).
+# - Optional Outbound Web Egress: Disabled by default; attach `delegated` or
+#   `isolated` web services only via:
+#     docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile <mode> up -d
 # ============================================================================
 
 x-defaults: &defaults
@@ -62,21 +60,25 @@ x-app-env: &app-env
   DB_CONNECTION: "${DB_CONNECTION:-pgsql}"
   DB_HOST: "${DB_HOST:-stratum-database-nginx}"
   DB_PORT: "${DB_PORT:-5432}"
-  DB_NAME: "${DB_NAME:-${DB_DATABASE:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
-  DB_DATABASE: "${DB_NAME:-${DB_DATABASE:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
-  DB_USER: "${DB_USER:-${DB_USERNAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
-  DB_USERNAME: "${DB_USER:-${DB_USERNAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
+  DB_NAME: "${DB_NAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+  DB_DATABASE: "${DB_NAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+  DB_USER: "${DB_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+  DB_USERNAME: "${DB_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
   DB_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD is required in .env}"
   DB_SSLMODE: "${DB_SSLMODE:-prefer}"
 
-  # Uniform Cache / Queue Contract (Valkey 8.1; nominative REDIS_* aliases for phpredis)
+  # Uniform Cache / Queue Contract (Valkey 8.1 ACL; nominative REDIS_* aliases for phpredis)
   REDIS_CLIENT: phpredis
   CACHE_HOST: "${CACHE_HOST:-valkey}"
   CACHE_PORT: "${CACHE_PORT:-6379}"
-  CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
-  REDIS_HOST: "${CACHE_HOST:-${REDIS_HOST:-valkey}}"
-  REDIS_PORT: "${CACHE_PORT:-${REDIS_PORT:-6379}}"
-  REDIS_PASSWORD: "${CACHE_PASSWORD:-${REDIS_PASSWORD:-}}"
+  CACHE_USER: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+  CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in .env}"
+  CACHE_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}:}"
+  REDIS_HOST: "${CACHE_HOST:-valkey}"
+  REDIS_PORT: "${CACHE_PORT:-6379}"
+  REDIS_USERNAME: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+  REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in .env}"
+  REDIS_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}:}"
 
   CACHE_STORE: "${CACHE_STORE:-redis}"
   QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
@@ -93,8 +95,9 @@ x-app-labels: &app-labels
   com.stratum-core.repository: "stratum-laravel"
   com.stratum-core.component: "consumer-workload"
   com.stratum-core.workload: "laravel-app"
-  com.stratum-core.revision: "3.0.0"
+  com.stratum-core.revision: "3.1.0"
   com.stratum-core.slogan: "Isolation by design, not by discipline."
+  stratum.org: "${TENANT_ORG:-tenant}"
 
 x-app-common: &app-common
   <<: *defaults
@@ -106,9 +109,8 @@ x-app-common: &app-common
       COMPOSER_VERSION: ${COMPOSER_VERSION:-2.8}
       NODE_VERSION: ${NODE_VERSION:-22-alpine}
       APP_PORT: ${APP_PORT:-80}
-  image: ${LARAVEL_IMAGE:-stratum-laravel}:${LARAVEL_IMAGE_TAG:-3.0.0}
+  image: ${LARAVEL_IMAGE:-stratum-laravel}:${LARAVEL_IMAGE_TAG:-3.1.0}
   pull_policy: build
-  init: true
   read_only: true
 
   volumes:
@@ -157,9 +159,8 @@ x-worker-common: &worker-common
       COMPOSER_VERSION: ${COMPOSER_VERSION:-2.8}
       NODE_VERSION: ${NODE_VERSION:-22-alpine}
       APP_PORT: ${APP_PORT:-80}
-  image: ${LARAVEL_IMAGE:-stratum-laravel}:${LARAVEL_IMAGE_TAG:-3.0.0}
+  image: ${LARAVEL_IMAGE:-stratum-laravel}:${LARAVEL_IMAGE_TAG:-3.1.0}
   pull_policy: build
-  init: true
   read_only: true
 
   command: >
@@ -202,19 +203,19 @@ x-worker-common: &worker-common
     retries: 3
     start_period: 10s
 
-name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}
+name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}
 
 services:
 
   # --------------------------------------------------------------------------
-  # Scenario 1: Multi-Org Standard (stratum-org island + shared core DB)
+  # Mode 1: Delegated (stratum-org island + central core DB + Org Valkey ACL)
   # --------------------------------------------------------------------------
-  app-multi-org:
+  app-delegated:
     <<: *app-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-delegated
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in multi-org profiles}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in delegated mode}"
     networks:
       tenant_network:
         aliases:
@@ -222,80 +223,34 @@ services:
           - app-${APP_PROJECT:-laravel}
           - stratum-app-${APP_PROJECT:-laravel}
     profiles:
-      - multi-org
+      - delegated
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "multi-org"
-      com.stratum-core.organization: "${TENANT_ORG:-tenant}"
+      stratum.mode: "delegated"
+      stratum.role: "app"
 
-  worker-multi-org:
+  worker-delegated:
     <<: *worker-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-worker
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-worker-delegated
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in multi-org profiles}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in delegated mode}"
     networks:
       tenant_network: {}
     profiles:
-      - multi-org-worker
+      - delegated-worker
     labels:
       <<: *app-labels
       com.stratum-core.workload: "laravel-worker"
-      com.stratum-core.scenario: "multi-org"
-      com.stratum-core.organization: "${TENANT_ORG:-tenant}"
+      stratum.mode: "delegated"
+      stratum.role: "worker"
 
   # --------------------------------------------------------------------------
-  # Scenario 3: Unique-Org Standard (stratum-apps-gatekeeper + stratum_applications)
+  # Mode 2: Isolated (stratum-org ingress + dedicated postgres/valkey in app_internal)
   # --------------------------------------------------------------------------
-  app-unique-org:
+  app-isolated:
     <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-laravel}
-    environment:
-      <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-default}"
-      CACHE_STORE: "${CACHE_STORE:-database}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-database}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-database}"
-      CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:-}"
-    networks:
-      stratum_applications:
-        aliases:
-          - app-${APP_PROJECT:-laravel}
-    profiles:
-      - unique-org
-    labels:
-      <<: *app-labels
-      com.stratum-core.scenario: "unique-org"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
-
-  worker-unique-org:
-    <<: *worker-common
-    container_name: stratum-app-${APP_PROJECT:-laravel}-worker
-    environment:
-      <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-default}"
-      CACHE_STORE: "${CACHE_STORE:-database}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-database}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-database}"
-      CACHE_PASSWORD: "${CACHE_PASSWORD:-}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:-}"
-    networks:
-      stratum_applications: {}
-    profiles:
-      - unique-org-worker
-    labels:
-      <<: *app-labels
-      com.stratum-core.workload: "laravel-worker"
-      com.stratum-core.scenario: "unique-org"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
-
-  # --------------------------------------------------------------------------
-  # Scenario 2: Multi-Org Dedicated (stratum-org ingress + private <app>_internal)
-  # --------------------------------------------------------------------------
-  app-multi-org-dedicated:
-    <<: *app-common
-    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-dedicated
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-isolated
     depends_on:
       postgres:
         condition: service_healthy
@@ -303,15 +258,10 @@ services:
         condition: service_healthy
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in multi-org profiles}"
+      TENANT_ORG: "${TENANT_ORG:?TENANT_ORG is required in isolated mode}"
       DB_HOST: postgres
       CACHE_HOST: valkey
       REDIS_HOST: valkey
-      CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      CACHE_STORE: "${CACHE_STORE:-redis}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
     networks:
       tenant_network:
         aliases:
@@ -323,133 +273,89 @@ services:
           - app
           - laravel
     profiles:
-      - multi-org-dedicated
+      - isolated
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "multi-org-dedicated"
-      com.stratum-core.organization: "${TENANT_ORG:-tenant}"
+      stratum.mode: "isolated"
+      stratum.role: "app"
 
   # --------------------------------------------------------------------------
-  # Scenario 4: Unique-Org Dedicated (gatekeeper ingress + private <app>_internal)
+  # Mode 3: Test (Local development & CI — app_internal + test_local 127.0.0.1)
   # --------------------------------------------------------------------------
-  app-unique-org-dedicated:
+  app-test:
     <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-laravel}-dedicated
-    depends_on:
-      postgres:
-        condition: service_healthy
-      valkey:
-        condition: service_healthy
-    environment:
-      <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-default}"
-      DB_HOST: postgres
-      CACHE_HOST: valkey
-      REDIS_HOST: valkey
-      CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      CACHE_STORE: "${CACHE_STORE:-redis}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
-    networks:
-      stratum_applications:
-        aliases:
-          - app-${APP_PROJECT:-laravel}
-      app_internal:
-        aliases:
-          - app
-          - laravel
-    profiles:
-      - unique-org-dedicated
-    labels:
-      <<: *app-labels
-      com.stratum-core.scenario: "unique-org-dedicated"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
-
-  # --------------------------------------------------------------------------
-  # Scenario 5: Standalone Local Development (app_internal + standalone_local -> 127.0.0.1)
-  # --------------------------------------------------------------------------
-  app-standalone:
-    <<: *app-common
-    container_name: stratum-app-${APP_PROJECT:-laravel}-standalone
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-test
     depends_on:
       postgres:
         condition: service_healthy
       valkey:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${APP_LOCAL_PORT:-8080}:80"
+      - "127.0.0.1:${APP_LOCAL_PORT:-8000}:80"
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-default}"
+      TENANT_ORG: "${TENANT_ORG:-tenant}"
       APP_ENV: "${APP_ENV:-local}"
       DB_HOST: postgres
       CACHE_HOST: valkey
       REDIS_HOST: valkey
-      CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in standalone profile}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in standalone profile}"
-      CACHE_STORE: "${CACHE_STORE:-redis}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
     networks:
       app_internal:
         aliases:
           - app
           - laravel
           - app-${APP_PROJECT:-laravel}
-      standalone_local: {}
+      test_local: {}
     profiles:
-      - standalone
+      - test
     labels:
       <<: *app-labels
-      com.stratum-core.scenario: "standalone"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
+      stratum.mode: "test"
+      stratum.role: "app"
 
   # --------------------------------------------------------------------------
-  # Isolated Queue Worker for Dedicated & Standalone Profiles (app_internal ONLY)
+  # Isolated Queue Worker for `isolated` and `test` Modes (app_internal ONLY)
   # --------------------------------------------------------------------------
   worker-dedicated:
     <<: *worker-common
-    container_name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}-worker-dedicated
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-worker-dedicated
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
     environment:
       <<: *app-env
-      TENANT_ORG: "${TENANT_ORG:-default}"
+      TENANT_ORG: "${TENANT_ORG:-tenant}"
       DB_HOST: postgres
       CACHE_HOST: valkey
       REDIS_HOST: valkey
-      CACHE_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      REDIS_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required in dedicated profiles}"
-      CACHE_STORE: "${CACHE_STORE:-redis}"
-      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-redis}"
-      SESSION_DRIVER: "${SESSION_DRIVER:-redis}"
     networks:
       app_internal: {}
     profiles:
-      - multi-org-dedicated-worker
-      - unique-org-dedicated-worker
-      - standalone-worker
+      - isolated-worker
+      - test-worker
     labels:
       <<: *app-labels
       com.stratum-core.workload: "laravel-worker"
-      com.stratum-core.role: "dedicated-queue-worker"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
+      stratum.role: "worker"
 
   # --------------------------------------------------------------------------
-  # Dedicated / Standalone Relational Engine (PostgreSQL 16 — app_internal ONLY)
+  # Isolated / Test Relational Engine (PostgreSQL 16 — app_internal ONLY)
   # Strictly confined to private `app_internal`; NEVER attached to external nets.
   # --------------------------------------------------------------------------
   postgres:
     <<: *defaults
     image: ${POSTGRES_IMAGE:-postgres}:${POSTGRES_VERSION:-16-alpine}
-    container_name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}-postgres
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-postgres
     init: true
     shm_size: 256m
     command: ["postgres", "-c", "password_encryption=scram-sha-256"]
 
     environment:
       TZ: "${TZ:-UTC}"
-      POSTGRES_DB: "${DB_NAME:-${DB_DATABASE:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
-      POSTGRES_USER: "${DB_USER:-${DB_USERNAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}}"
+      POSTGRES_DB: "${DB_NAME:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+      POSTGRES_USER: "${DB_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
       POSTGRES_PASSWORD: "${DB_PASSWORD:?DB_PASSWORD is required in .env}"
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256 --auth-local=scram-sha-256"
       PGDATA: /var/lib/postgresql/data/pgdata
@@ -502,38 +408,44 @@ services:
       start_period: 15s
 
     profiles:
-      - multi-org-dedicated
-      - unique-org-dedicated
-      - standalone
+      - isolated
+      - test
 
     labels:
       <<: *app-labels
-      com.stratum-core.workload: "dedicated-postgres"
-      com.stratum-core.role: "dedicated-relational-db"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
+      com.stratum-core.workload: "isolated-postgres"
+      stratum.role: "isolated-postgres"
 
   # --------------------------------------------------------------------------
-  # Dedicated / Standalone Cache & Queue Engine (Valkey 8.1 ACL — app_internal ONLY)
+  # Isolated / Test Cache & Queue Engine (Valkey 8.1 ACL — app_internal ONLY)
   # Strictly confined to private `app_internal`; NEVER attached to external nets.
   # --------------------------------------------------------------------------
   valkey:
     <<: *defaults
     image: ${STRATUM_CACHE_IMAGE:-valkey/valkey}:${STRATUM_CACHE_VERSION:-8.1-alpine}
-    container_name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}-valkey
+    container_name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-valkey
     init: true
     user: "999:1000"
     read_only: true
 
     environment:
       TZ: "${TZ:-UTC}"
-      VALKEY_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required when dedicated Valkey is active}"
+      VALKEY_APP_USER: "${CACHE_USER:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}}"
+      VALKEY_APP_PASSWORD: "${CACHE_PASSWORD:?CACHE_PASSWORD is required when isolated/test Valkey is active}"
+      VALKEY_APP_PREFIX: "${CACHE_PREFIX:-${TENANT_ORG:-tenant}_${APP_PROJECT:-laravel}:}"
+      VALKEY_HEALTHCHECK_PASSWORD: "${VALKEY_HEALTHCHECK_PASSWORD:?VALKEY_HEALTHCHECK_PASSWORD is required when isolated/test Valkey is active}"
 
     entrypoint:
       - /bin/sh
       - -c
       - |
         umask 077
-        printf 'user default on >%s ~* &* +@all -acl -config -module -debug -shutdown -save -bgsave -bgrewriteaof -replicaof -slaveof\n' "$$VALKEY_PASSWORD" > /tmp/users.acl
+        {
+          printf 'user default off\n'
+          printf 'user healthcheck on >%s -@all +ping\n' "$$VALKEY_HEALTHCHECK_PASSWORD"
+          printf 'user %s on >%s ~%s* &%s* +@all -@dangerous -acl -config -module -debug -shutdown -flushall -flushdb -save -bgsave -bgrewriteaof -replicaof -slaveof -keys\n' \
+            "$$VALKEY_APP_USER" "$$VALKEY_APP_PASSWORD" "$$VALKEY_APP_PREFIX" "$$VALKEY_APP_PREFIX"
+        } > /tmp/users.acl
         chmod 600 /tmp/users.acl
         exec valkey-server --aclfile /tmp/users.acl --save "" --appendonly no --maxmemory "${VALKEY_MAXMEMORY:-192mb}" --maxmemory-policy "${VALKEY_MAXMEMORY_POLICY:-allkeys-lru}" --tcp-backlog 511 --timeout 300 --dir /data
 
@@ -569,32 +481,27 @@ services:
           memory: "32M"
 
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_HEALTHCHECK_PASSWORD\" valkey-cli --user healthcheck ping | grep -q PONG"]
       interval: 5s
       timeout: 3s
       retries: 3
       start_period: 3s
 
     profiles:
-      - multi-org-dedicated
-      - unique-org-dedicated
-      - standalone
+      - isolated
+      - test
 
     labels:
       <<: *app-labels
-      com.stratum-core.workload: "dedicated-valkey"
-      com.stratum-core.role: "dedicated-cache"
-      com.stratum-core.organization: "${TENANT_ORG:-default}"
+      com.stratum-core.workload: "isolated-valkey"
+      stratum.role: "isolated-valkey"
 
 networks:
-  # External networks owned by stratum-org / stratum-core (NEVER set internal: true here)
+  # External network owned by stratum-org (NEVER set internal: true here)
   tenant_network:
     name: ${TENANT_NETWORK:-stratum_${TENANT_ORG:-tenant}_internal}
     external: true
-  stratum_applications:
-    name: ${STRATUM_APPLICATIONS_NETWORK:-stratum_applications}
-    external: true
-  # Private workload-owned blind network for dedicated/standalone engines
+  # Private workload-owned blind network for isolated/test engines
   app_internal:
     name: ${APP_INTERNAL_NETWORK:-stratum_${APP_PROJECT:-laravel}_internal}
     driver: bridge
@@ -602,20 +509,22 @@ networks:
     enable_ipv6: false
     labels:
       com.stratum-core.managed-by: "stratum-laravel"
-      com.stratum-core.role: "app-internal"
-  # Local bridge used ONLY by app-standalone so Docker binds 127.0.0.1 host ports
-  standalone_local:
-    name: ${APP_STANDALONE_NETWORK:-stratum_${APP_PROJECT:-laravel}_standalone_local}
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "app-internal"
+  # Local bridge used ONLY by app-test so Docker binds 127.0.0.1 host ports
+  test_local:
+    name: ${APP_TEST_NETWORK:-stratum_${APP_PROJECT:-laravel}_test_local}
     driver: bridge
     enable_ipv6: false
     driver_opts:
       com.docker.network.bridge.enable_icc: "false"
     labels:
       com.stratum-core.managed-by: "stratum-laravel"
-      com.stratum-core.role: "standalone-local"
+      stratum.org: "${TENANT_ORG:-tenant}"
+      stratum.role: "test-local"
 
 volumes:
   laravel_storage:
-    name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}-storage
+    name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-storage
   postgres_data:
-    name: stratum-app-${TENANT_ORG:-default}-${APP_PROJECT:-laravel}-postgres-data
+    name: stratum-app-${TENANT_ORG:-tenant}-${APP_PROJECT:-laravel}-postgres-data

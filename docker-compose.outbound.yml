@@ -1,29 +1,25 @@
 # ============================================================================
 # STRATUM-LARAVEL — Optional Web-Only Outbound Internet Override
 # ============================================================================
-# Attaches ONLY the active web application service to `stratum_outbound`
-# (created by stratum-core/scripts/init-core-networks.sh --with-outbound with
-# enable_icc=false and DOCKER-USER firewall restrictions).
-# Never attaches persistence engines or queue workers unless explicitly added.
+# Attaches ONLY the active web application service (`delegated` or `isolated`)
+# to `stratum_outbound` (created by stratum-core/scripts/init-core-networks.sh
+# --with-outbound with enable_icc=false and DOCKER-USER firewall restrictions).
+# Never attaches persistence engines, queue workers, or `test` mode.
 #
 # Usage:
-#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile <profile> up -d
+#   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --profile delegated up -d
 # ============================================================================
 
 services:
-  app-multi-org:
+  app-delegated:
+    profiles:
+      - delegated
     networks:
       stratum_outbound: {}
 
-  app-multi-org-dedicated:
-    networks:
-      stratum_outbound: {}
-
-  app-unique-org:
-    networks:
-      stratum_outbound: {}
-
-  app-unique-org-dedicated:
+  app-isolated:
+    profiles:
+      - isolated
     networks:
       stratum_outbound: {}
 

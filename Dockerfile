@@ -1,6 +1,6 @@
 # ==============================================================================
 # STRATUM-LARAVEL — Agnostic Workload Container Builder
-# Hardened for Stratum Sovereign Multi-Tenant Architecture (v3.0.0)
+# Hardened for Stratum Sovereign Multi-Tenant Architecture (v3.1.0)
 # ==============================================================================
 # The application source code is provided by the development repository / CI/CD.
 # Stratum provides container hardening, read-only rootfs prep, and runtime env.

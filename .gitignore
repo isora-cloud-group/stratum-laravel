@@ -22,3 +22,6 @@ Homestead.json
 Homestead.yaml
 auth.json
 .php_cs.cache
+
+# Local security audit drafts
+AUDITORIA*.md

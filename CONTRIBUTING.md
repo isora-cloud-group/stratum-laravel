@@ -1,23 +1,24 @@
 # Contributing to Stratum-Laravel
 
-Thank you for contributing to the `stratum-laravel` enterprise boilerplate! 
+Thank you for contributing to the `stratum-laravel` enterprise workload template!
 
 ## Philosophy & Core Principles
 This project strictly adheres to the **Stratum Consumer Pattern (Tier 3)**, meaning any architectural changes must follow these invariants:
-1. **Zero Host Ports Policy:** No exposed ports (`ports: []`) in production Docker Compose manifests.
-2. **Persistence Boundary & Sovereign State:** In production, relational persistence (PostgreSQL) connects through the organization boundary proxy (`stratum-database-nginx`). A dedicated, sovereign in-memory cache (`redis`) is hosted inside `stratum_${TENANT_ORG}_internal` for isolated session state, cache, and queues (strictly conforming to Stratum ADR-0003).
-3. **Standalone Parity:** The repository must maintain complete standalone emulation capability (`--profile standalone`) with local PostgreSQL 16 and Redis 7 for automated CI smoke testing and local developer workflows.
-4. **Multi-Stage Builds:** The runtime container must remain lightweight (PHP-FPM + Nginx only). Node.js and Composer run strictly in ephemeral multi-stage build layers.
-5. **English Language Standard:** All code comments, documentation, commit messages, and manifests must be written 100% in professional technical English.
+1. **Zero Public Ports Policy:** Production modes (`delegated`, `isolated`) never publish host ports. Only `--profile test` binds `127.0.0.1:${APP_LOCAL_PORT:-8000}:80` for local development and CI.
+2. **Three Exclusive Modes:** Every service in `docker-compose.yml` and `docker-compose.outbound.yml` must declare explicit `profiles:` (`delegated`, `isolated`, `test`, `delegated-worker`, `isolated-worker`, `test-worker`).
+3. **Persistence Boundary & Sovereign State:** In `delegated` mode, relational persistence connects through `nginx-org-boundary` to central PostgreSQL (`stratum-database-nginx:5432`) and cache/queues connect to Org Valkey (`valkey:6379`) with prefix-scoped ACLs (`<org>_<app>`). In `isolated` and `test` modes, dedicated PostgreSQL 16 and Valkey 8.1 run exclusively on private `app_internal` (`internal: true`).
+4. **1:1 Env Parity & Hardening:** Every `${VAR}` referenced in Compose must exist in `.env.example` and vice versa. Enforce `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, and pinned image tags (zero `:latest`).
+5. **English Language Standard:** All code comments, documentation, commit messages, and manifests must be written in clear technical English.
 
 ## Submitting Pull Requests
-1. Fork the repository.
-2. Create a feature branch: `git checkout -b feature/your-feature-name`.
-3. Ensure your `Dockerfile` changes are optimized and your `docker-compose.yml` adheres to security constraints (`no-new-privileges`, `cap_drop: [ALL]`, resource limits).
-4. Run validation checks:
+1. Fork the repository and create a branch from `main`.
+2. Ensure all validation checks pass:
    ```bash
-   docker compose config
-   docker compose --profile standalone config
-   docker compose --profile all config
+   for m in delegated isolated test; do
+     docker compose --env-file .env.example --profile "$m" --profile "${m}-worker" config --quiet
+   done
+   docker compose -f docker-compose.yml -f docker-compose.outbound.yml --env-file .env.example --profile delegated config --quiet
+   php -l public/index.php
+   bash -n scripts/harden-security.sh
    ```
-5. Open a Pull Request against the `main` branch.
+3. Open a Pull Request against the `main` branch.

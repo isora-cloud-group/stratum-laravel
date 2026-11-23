@@ -1,19 +1,2 @@
-# .cursorrules — Stratum-Laravel Rules for AI and IDE
-
-# 1. Architectural Guardrails
-- Every service in `docker-compose.yml` MUST declare an explicit `profiles:` list (`multi-org`, `multi-org-dedicated`, `unique-org`, `unique-org-dedicated`, `standalone`, or explicit `*-worker`). Never reintroduce legacy `all`.
-- Never declare `internal: true` on `external: true` networks (`tenant_network`, `stratum_applications`, `stratum_outbound`); only `app_internal` declares `internal: true` and `enable_ipv6: false`.
-- Never attach any service to `stratum_dmz`, `stratum_egress`, or `stratum_gateway_internal`. Dedicated `postgres`, `valkey`, and `worker-dedicated` MUST attach ONLY to `app_internal`.
-- In `unique-org*`, web services attach to `stratum_applications` with alias `app-${APP_PROJECT:-laravel}` (`:80`).
-- Zero Public Ports: never publish ports on `0.0.0.0` or `::`. Only `app-standalone` binds `127.0.0.1:${APP_LOCAL_PORT:-8080}:80`.
-- Enforce pinned image versions (zero `:latest`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`, `USER www-data`, and Valkey 8.1 (`valkey/valkey:8.1-alpine`, `user: "999:1000"`, `--aclfile`, `REDISCLI_AUTH`).
-- Support uniform env vars (`APP_PROJECT`, `TENANT_ORG`, `APP_PORT`, `DB_NAME`, `DB_USER`, `CACHE_HOST`, `CACHE_PORT`, `CACHE_PASSWORD`) while preserving Laravel/phpredis compatibility (`DB_DATABASE`, `DB_USERNAME`, `REDIS_*` as nominative **Redis®** protocol references).
-- Describe isolation accurately as Linux kernel network namespaces + `DOCKER-USER` (never "physical isolation"), document queue-draining prior to Redis->Valkey migration and Shared Responsibility, and keep `THIRD-PARTY-NOTICES.md` current.
-- Ensure all code comments, documentation, and error messages in `stratum-laravel` are 100% in technical English.
-
-# 2. Metadata & Licensing
-- License: Apache License, Version 2.0 (Apache-2.0).
-- Author & Copyright: Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group.
-- AI Engineering: Google Antigravity AI · DeepSeek.
-- Canonical URLs: https://stratum.isora.com.co and https://sandrapuerto.com.
-- Revision: 3.0.0.
+# .cursorrules — Stratum-Laravel
+Read and follow `CLAUDE.md` in the repository root for all architectural, networking, Valkey 8.1 ACL, 1:1 `.env.example` parity, security hardening, and attribution rules (`v3.1.0`, Apache-2.0).

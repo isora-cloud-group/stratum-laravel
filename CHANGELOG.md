@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [3.1.0] - 2026-11-22
+
+### Added
+- **Three Exclusive Modes & Mode-Scoped Workers (`ADR-0006`):** Refactored `docker-compose.yml` to `delegated` (`app-delegated`, `delegated-worker`), `isolated` (`app-isolated`, `isolated-worker`, dedicated `postgres` + `valkey`), and `test` (`app-test` loopback `127.0.0.1:${APP_LOCAL_PORT:-8000}:80`, `test-worker`). Shared dedicated services (`worker-dedicated`, `postgres`, `valkey`) use non-conflicting labels so `stratum doctor` accurately classifies active modes.
+- **Explicit Outbound Profiles & Prefix-Scoped Valkey 8.1 ACLs:** `docker-compose.outbound.yml` attaches `app-delegated` / `app-isolated` with explicit `profiles:`; `public/index.php` authenticates with `CACHE_USER` (`$client->auth([$user, $pass])`) and configures `Redis::OPT_PREFIX` (`CACHE_PREFIX`). Dedicated `valkey` enforces `user default off`, `user healthcheck -@all +ping` (`VALKEY_HEALTHCHECK_PASSWORD`), and prefix-scoped app ACL rules.
+- **1:1 Env Contract & Runtime Hardening Assertion:** Aligned `.env.example` 1:1 with Compose (`APP_TEST_NETWORK`, `CACHE_USER`, `CACHE_PREFIX`, `VALKEY_HEALTHCHECK_PASSWORD`), added `AUDITORIA*.md` to `.gitignore`, and extended `.github/workflows/ci.yml` to assert `disable_functions` (`B4`) and Valkey prefix ACL isolation at runtime under `--profile test`.
+
+### Fixed
+- **`s6-overlay` PID 1 Conflict (`init: true`):** Removed `init: true` from `x-app-common` and `x-worker-common` (`serversideup/php:8.4-fpm-nginx-alpine` runs `s6-overlay` `/init` as its own PID 1 supervisor; wrapping it in `tini` failed with `s6-overlay-suexec: fatal: can only run as pid 1`), while preserving `init: true` on `postgres` and `valkey`.
+
+### Removed
+- Retired legacy profiles (`multi-org*`, `unique-org*`, `standalone`, `all`), `stratum_applications`, and `STRATUM_APPLICATIONS_NETWORK`.
+
+---
+
 ## [3.0.0] - 2026-11-22
 
 ### Added

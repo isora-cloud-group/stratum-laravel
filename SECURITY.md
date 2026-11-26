@@ -49,4 +49,4 @@ Stratum guarantees network isolation between separate organizations (`stratum_${
 
 ## 4. Reporting a Vulnerability
 
-If you discover any security-related issues in this deployment template, please email **security@isora.com.co** instead of using the public issue tracker. Reports are acknowledged within 48 hours and handled via coordinated disclosure.
+If you discover any security-related issues in this deployment template, please email **security@isora.com.co** instead of using the public issue tracker. Reports are reviewed on a voluntary, best-effort basis (community open-source project; no commercial SLA) and handled via coordinated disclosure.

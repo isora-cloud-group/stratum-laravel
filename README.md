@@ -142,9 +142,9 @@ Stratum enforces inter-organization isolation via **Linux kernel network namespa
 
 ## 7. Author, Governance & License
 
-* **Authorship & Systems Architecture:** Sandra Gabriela Puerto Torres (SGPT) — sole holder of moral and economic rights.
+* **Architecture & Systems Design:** Sandra Gabriela Puerto Torres (SGPT) *(architect and designer; not the code creator)*
 * **Commercial Brand & Distributor:** Isora Cloud Group (ICG)
-* **AI Engineering & Synthesis:** Google Antigravity AI · DeepSeek
+* **Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*
 * **Websites:** [https://stratum.isora.com.co](https://stratum.isora.com.co) · [https://sandrapuerto.com](https://sandrapuerto.com)
 * **General Inquiries:** [contact@isora.com.co](mailto:contact@isora.com.co) · **Security:** [security@isora.com.co](mailto:security@isora.com.co) · **Legal:** [legal@isora.com.co](mailto:legal@isora.com.co)
 * **License:** Open-source under the **Apache License, Version 2.0 (Apache-2.0)**. See [LICENSE](LICENSE) and [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

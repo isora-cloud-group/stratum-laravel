@@ -1,7 +1,7 @@
 # Security Policy — Stratum-Laravel
 
 **Repository:** `stratum-laravel`  
-**Maintainer / Author:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group  
+**Architect & Maintainer:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group  
 **Security Operations:** security@isora.com.co  
 **General Contact:** contact@isora.com.co  
 **Revision:** 3.1.0  

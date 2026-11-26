@@ -8,8 +8,8 @@
 **Workload Component:** Web Application Workload (PHP 8.4 / Laravel 11/12+ — Tier 3)  
 **Revision:** 3.1.0  
 **License:** Apache License, Version 2.0 (Apache-2.0) · [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)  
-**Author & Ownership:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group (ICG)  
-**AI Engineering:** Google Antigravity AI · DeepSeek  
+**Architect & Designer:** Sandra Gabriela Puerto Torres (SGPT) / Isora Cloud Group (ICG) *(not the code creator)*  
+**Code Generation & AI Engineering:** Google Antigravity AI · DeepSeek *(initial v1 code generation)*  
 **Contact & Support:** `contact@isora.com.co` | [https://stratum.isora.com.co](https://stratum.isora.com.co)  
 
 ---
